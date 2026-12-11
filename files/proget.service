@@ -1,0 +1,24 @@
+[Unit]
+Description=ProGet (offizielles Container-Abbild, nur auf 127.0.0.1)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/default/proget
+ExecStartPre=-/usr/bin/docker rm -f proget
+ExecStart=/usr/bin/docker run --rm --name=proget \
+    -v ${PROGET_DATA}/packages:/var/proget/packages \
+    -v ${PROGET_DATA}/database:/var/proget/database \
+    -v ${PROGET_DATA}/backups:/var/proget/backups \
+    -p 127.0.0.1:${PROGET_PORT}:80 \
+    ${PROGET_IMAGE}
+ExecStop=/usr/bin/docker stop -t 120 proget
+Restart=on-failure
+RestartSec=15s
+# Der erste Start laedt das Abbild.
+TimeoutStartSec=30min
+TimeoutStopSec=3min
+
+[Install]
+WantedBy=multi-user.target

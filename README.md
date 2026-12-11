@@ -47,6 +47,9 @@ Jede gebaute Umgebung enthält `versions.txt`, `collections.txt` und `repo-commi
 | `A5_KERBEROS` | `no` | Kerberos für WinRM |
 | `A5_SKIP_ANSIBLE` | `no` | nur das System vorbereiten |
 | `A5_PROGET_SYNC` | `no` | ProGet-Paketabruf installieren |
+| `A5_PROGET` | `no` | ProGet als Container mit nginx davor |
+| `A5_PROGET_HOST` | leer | DNS-Name für ProGet |
+| `A5_HTTPS_FROM` | leer | HTTPS zu ProGet nur aus diesen IPv4-Netzen |
 
 ## Was installiert wird
 
@@ -81,6 +84,20 @@ aller Playbooks, `ansible-lint` und optional ein nur lesender Probelauf (`CHECK_
 
 Ergebnis in `/var/lib/ansible-self/last-run` (`key=value`):
 `time`, `epoch`, `result`, `message`, `last_ok_epoch`, `attempt_day`, `attempts`, `versions`.
+
+## ProGet
+
+ProGet gibt es für Linux laut Hersteller nur als Container-Abbild. Mit `A5_PROGET=yes`
+installiert der Installer `docker.io` und `nginx` aus den Debian-Quellen und startet das
+offizielle Abbild als systemd-Dienst `proget.service`. Der Container lauscht nur auf
+`127.0.0.1:8624`; nach außen spricht nginx mit TLS.
+
+- Daten: `/var/lib/proget/{packages,database,backups}` – diese Verzeichnisse sichern.
+- Einstellungen: `/etc/default/proget` (Abbild, Datenpfad, Port).
+- Zertifikat: `/etc/nginx/proget-tls/current/fullchain.pem` und `key.pem`. Solange es fehlt,
+  richtet der Installer nginx nicht ein; danach den Installer erneut starten.
+- Ein Paketserver auf dem Steuerhost vergrößert dessen Angriffsfläche. `A5_HTTPS_FROM`
+  auf die Netze beschränken, die Pakete abrufen.
 
 ## proget-package-sync
 

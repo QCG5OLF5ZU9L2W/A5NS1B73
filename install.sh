@@ -17,6 +17,9 @@
 #   A5_KERBEROS=yes|no      Kerberos-Unterstuetzung fuer WinRM (Standard: no)
 #   A5_SKIP_ANSIBLE=yes     nur das System vorbereiten, Ansible nicht bauen
 #   A5_PROGET_SYNC=yes|no   ProGet-Paketabruf installieren (Standard: no)
+#   A5_PROGET=yes|no        ProGet (offizielles Container-Abbild) mit nginx davor (Standard: no)
+#   A5_PROGET_HOST=<name>   DNS-Name fuer ProGet, z. B. repo.example.org
+#   A5_HTTPS_FROM=<CIDR,..> HTTPS zu ProGet nur aus diesen IPv4-Netzen (Standard: von ueberall)
 set -Eeuo pipefail
 umask 022
 
@@ -29,6 +32,9 @@ A5_SSH_FROM=${A5_SSH_FROM:-}
 A5_KERBEROS=${A5_KERBEROS:-no}
 A5_SKIP_ANSIBLE=${A5_SKIP_ANSIBLE:-no}
 A5_PROGET_SYNC=${A5_PROGET_SYNC:-no}
+A5_PROGET=${A5_PROGET:-no}
+A5_PROGET_HOST=${A5_PROGET_HOST:-}
+A5_HTTPS_FROM=${A5_HTTPS_FROM:-}
 BACKUP_DIR=/root/a5-backup-$(date +%Y%m%d-%H%M%S)
 export DEBIAN_FRONTEND=noninteractive
 
@@ -45,10 +51,12 @@ trap 'die "Abbruch in Zeile $LINENO. Bereits Erledigtes bleibt; der Installer ka
 [[ ${ID:-} == debian ]] || die "Nur Debian wird unterstuetzt (gefunden: ${ID:-unbekannt})."
 [[ ${VERSION_ID%%.*} =~ ^[0-9]+$ ]] && (( ${VERSION_ID%%.*} >= 12 )) || die "Debian 12 oder neuer noetig (gefunden: ${VERSION_ID:-unbekannt})."
 [[ -d /run/systemd/system ]] || die 'systemd wird benoetigt.'
-for v in A5_SSH_HARDEN A5_FIREWALL A5_KERBEROS A5_SKIP_ANSIBLE A5_PROGET_SYNC; do
+for v in A5_SSH_HARDEN A5_FIREWALL A5_KERBEROS A5_SKIP_ANSIBLE A5_PROGET_SYNC A5_PROGET; do
     [[ ${!v} == yes || ${!v} == no ]] || die "$v muss yes oder no sein."
 done
 [[ -z $A5_SSH_FROM || $A5_SSH_FROM =~ ^[0-9./,]+$ ]] || die 'A5_SSH_FROM: nur IPv4-Netze, durch Komma getrennt.'
+[[ -z $A5_HTTPS_FROM || $A5_HTTPS_FROM =~ ^[0-9./,]+$ ]] || die 'A5_HTTPS_FROM: nur IPv4-Netze, durch Komma getrennt.'
+[[ -z $A5_PROGET_HOST || $A5_PROGET_HOST =~ ^[A-Za-z0-9.-]+$ ]] || die 'A5_PROGET_HOST: ungueltiger DNS-Name.'
 
 apt_install() { apt-get install -y --no-install-recommends "$@"; }
 
@@ -159,7 +167,15 @@ if [[ $A5_FIREWALL == yes ]]; then
     tmp=$(mktemp)
     if [[ -n $A5_SSH_FROM ]]; then ssh_rule="ip saddr { $A5_SSH_FROM } tcp dport 22 accept"
     else ssh_rule='tcp dport 22 accept'; fi
-    sed "s|@SSH_RULE@|$ssh_rule|" "$SRC/files/nftables.conf.in" > "$tmp"
+    extra_rule='' forward_rule=''
+    if [[ $A5_PROGET == yes ]]; then
+        if [[ -n $A5_HTTPS_FROM ]]; then extra_rule="ip saddr { $A5_HTTPS_FROM } tcp dport 443 accept"
+        else extra_rule='tcp dport 443 accept'; fi
+        # Der ProGet-Container braucht ausgehenden Verkehr ueber die Docker-Bruecke.
+        forward_rule='ct state established,related accept; iifname "docker0" accept'
+    fi
+    sed -e "s|@SSH_RULE@|$ssh_rule|" -e "s|@EXTRA_RULE@|$extra_rule|" -e "s|@FORWARD_RULE@|$forward_rule|" \
+        "$SRC/files/nftables.conf.in" > "$tmp"
     if nft -c -f "$tmp" 2>/dev/null; then
         put "$tmp" /etc/nftables.conf 0755
         systemctl enable nftables.service >/dev/null
@@ -188,6 +204,42 @@ if [[ $A5_SKIP_ANSIBLE == no ]]; then
         ln -sfn "/opt/ansible-env/aktiv/bin/$name" "$target"
     done
     systemctl enable --now ansible-self-update.timer >/dev/null
+fi
+
+# ---- 9b. ProGet (optional) ---------------------------------------------------
+# ProGet gibt es fuer Linux laut Hersteller nur als Container-Abbild. Docker und
+# nginx kommen aus den Debian-Quellen. Der Container lauscht nur auf 127.0.0.1;
+# nach aussen spricht nginx mit TLS.
+if [[ $A5_PROGET == yes ]]; then
+    say 'ProGet: Docker und nginx aus den Debian-Quellen'
+    apt_install docker.io nginx openssl
+    put_new "$SRC/files/proget.default" /etc/default/proget 0644
+    put "$SRC/files/proget.service" /etc/systemd/system/proget.service 0644
+    # shellcheck disable=SC1091
+    . /etc/default/proget
+    install -d -m 0750 "$PROGET_DATA" "$PROGET_DATA/packages" "$PROGET_DATA/database" "$PROGET_DATA/backups"
+    systemctl daemon-reload
+    systemctl enable docker.service >/dev/null
+    say 'ProGet starten (der erste Start laedt das Abbild)'
+    systemctl enable --now proget.service || warn 'ProGet nicht gestartet; siehe: journalctl -u proget.service'
+    if [[ -z $A5_PROGET_HOST ]]; then
+        warn 'nginx fuer ProGet nicht eingerichtet: A5_PROGET_HOST fehlt.'
+    elif [[ ! -s /etc/nginx/proget-tls/current/fullchain.pem || ! -s /etc/nginx/proget-tls/current/key.pem ]]; then
+        warn 'nginx fuer ProGet nicht eingerichtet: Zertifikat fehlt unter /etc/nginx/proget-tls/current/ (fullchain.pem, key.pem). Danach Installer erneut starten.'
+    else
+        tmp=$(mktemp)
+        sed -e "s|@HOST@|$A5_PROGET_HOST|g" -e "s|@PORT@|$PROGET_PORT|g" "$SRC/files/nginx-proget.conf.in" > "$tmp"
+        old=$(mktemp); cp -a /etc/nginx/conf.d/proget.conf "$old" 2>/dev/null || : > "$old"
+        put "$tmp" /etc/nginx/conf.d/proget.conf 0644
+        if nginx -t 2>/dev/null; then
+            systemctl enable nginx.service >/dev/null; systemctl reload-or-restart nginx.service
+        else
+            if [[ -s $old ]]; then cp -a "$old" /etc/nginx/conf.d/proget.conf
+            else mv /etc/nginx/conf.d/proget.conf "$BACKUP_DIR/nginx-proget.conf.abgelehnt"; fi
+            warn 'nginx-Einstellung abgelehnt; vorheriger Zustand wiederhergestellt.'
+        fi
+        rm -f -- "$tmp" "$old"
+    fi
 fi
 
 # ---- 10. ProGet-Paketabruf (optional) ---------------------------------------

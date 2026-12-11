@@ -1,0 +1,5 @@
+# Einstellungen fuer ProGet. Wird vom Installer nur angelegt, nie ueberschrieben.
+# Abbild laut Hersteller; fuer einen festen Stand statt "latest" eine Versionsnummer eintragen.
+PROGET_IMAGE=proget.inedo.com/productimages/inedo/proget:latest
+PROGET_DATA=/var/lib/proget
+PROGET_PORT=8624
