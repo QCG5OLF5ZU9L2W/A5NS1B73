@@ -46,6 +46,7 @@ Jede gebaute Umgebung enthält `versions.txt`, `collections.txt` und `repo-commi
 | `A5_SSH_FROM` | leer | SSH nur aus diesen IPv4-Netzen, z. B. `192.0.2.0/24` |
 | `A5_KERBEROS` | `no` | Kerberos für WinRM |
 | `A5_SKIP_ANSIBLE` | `no` | nur das System vorbereiten |
+| `A5_PROGET_SYNC` | `no` | ProGet-Paketabruf installieren |
 
 ## Was installiert wird
 
@@ -80,6 +81,18 @@ aller Playbooks, `ansible-lint` und optional ein nur lesender Probelauf (`CHECK_
 
 Ergebnis in `/var/lib/ansible-self/last-run` (`key=value`):
 `time`, `epoch`, `result`, `message`, `last_ok_epoch`, `attempt_day`, `attempts`, `versions`.
+
+## proget-package-sync
+
+Ruft stabile Chocolatey-Pakete samt Abhängigkeiten über einen ProGet-Feed ab, damit ProGet
+sie vorhält. Prüft Pakethash und Paketidentität, führt nie Paketskripte aus und vergleicht
+auf Wunsch mit der Herstellerversion. Braucht nur HTTPS zum Feed; ProGet selbst läuft woanders.
+
+- Einstellungen: `/etc/proget-package-sync.json` (Vorlage: `files/proget-package-sync.json.example`)
+- API-Schlüssel (optional): `/etc/proget-package-sync.api-key`, nur für root lesbar
+- Bericht: `/var/lib/proget-package-sync/status.json`, Ergebnis: `last-run` daneben
+- `PARTIAL`: alles abgerufen, aber ein Paket liegt hinter der Herstellerversion
+- Tests: `python3 -I tests/test_proget_package_sync.py`
 
 ## Regeln für Beiträge
 

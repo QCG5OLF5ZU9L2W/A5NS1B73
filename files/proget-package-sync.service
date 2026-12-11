@@ -1,0 +1,12 @@
+[Unit]
+Description=Chocolatey-Pakete ueber ProGet abrufen und vorhalten
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/proget-package-sync.json
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+ExecStart=/usr/local/sbin/proget-package-sync
+TimeoutStartSec=2h

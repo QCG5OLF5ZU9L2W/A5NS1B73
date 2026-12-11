@@ -16,6 +16,7 @@
 #   A5_SSH_FROM=<CIDR,...>  SSH nur aus diesen IPv4-Netzen (Standard: von ueberall)
 #   A5_KERBEROS=yes|no      Kerberos-Unterstuetzung fuer WinRM (Standard: no)
 #   A5_SKIP_ANSIBLE=yes     nur das System vorbereiten, Ansible nicht bauen
+#   A5_PROGET_SYNC=yes|no   ProGet-Paketabruf installieren (Standard: no)
 set -Eeuo pipefail
 umask 022
 
@@ -27,6 +28,7 @@ A5_FIREWALL=${A5_FIREWALL:-yes}
 A5_SSH_FROM=${A5_SSH_FROM:-}
 A5_KERBEROS=${A5_KERBEROS:-no}
 A5_SKIP_ANSIBLE=${A5_SKIP_ANSIBLE:-no}
+A5_PROGET_SYNC=${A5_PROGET_SYNC:-no}
 BACKUP_DIR=/root/a5-backup-$(date +%Y%m%d-%H%M%S)
 export DEBIAN_FRONTEND=noninteractive
 
@@ -43,7 +45,7 @@ trap 'die "Abbruch in Zeile $LINENO. Bereits Erledigtes bleibt; der Installer ka
 [[ ${ID:-} == debian ]] || die "Nur Debian wird unterstuetzt (gefunden: ${ID:-unbekannt})."
 [[ ${VERSION_ID%%.*} =~ ^[0-9]+$ ]] && (( ${VERSION_ID%%.*} >= 12 )) || die "Debian 12 oder neuer noetig (gefunden: ${VERSION_ID:-unbekannt})."
 [[ -d /run/systemd/system ]] || die 'systemd wird benoetigt.'
-for v in A5_SSH_HARDEN A5_FIREWALL A5_KERBEROS A5_SKIP_ANSIBLE; do
+for v in A5_SSH_HARDEN A5_FIREWALL A5_KERBEROS A5_SKIP_ANSIBLE A5_PROGET_SYNC; do
     [[ ${!v} == yes || ${!v} == no ]] || die "$v muss yes oder no sein."
 done
 [[ -z $A5_SSH_FROM || $A5_SSH_FROM =~ ^[0-9./,]+$ ]] || die 'A5_SSH_FROM: nur IPv4-Netze, durch Komma getrennt.'
@@ -188,7 +190,22 @@ if [[ $A5_SKIP_ANSIBLE == no ]]; then
     systemctl enable --now ansible-self-update.timer >/dev/null
 fi
 
-# ---- 10. Abschluss -----------------------------------------------------------
+# ---- 10. ProGet-Paketabruf (optional) ---------------------------------------
+if [[ $A5_PROGET_SYNC == yes ]]; then
+    say 'ProGet-Paketabruf'
+    put "$SRC/bin/proget-package-sync" /usr/local/sbin/proget-package-sync 0755
+    put "$SRC/files/proget-package-sync.service" /etc/systemd/system/proget-package-sync.service 0644
+    put "$SRC/files/proget-package-sync.timer" /etc/systemd/system/proget-package-sync.timer 0644
+    install -d -m 0700 /var/lib/proget-package-sync
+    systemctl daemon-reload
+    if [[ -e /etc/proget-package-sync.json ]]; then
+        systemctl enable --now proget-package-sync.timer >/dev/null
+    else
+        warn "Noch nicht aktiv: /etc/proget-package-sync.json fehlt (Vorlage: $SRC/files/proget-package-sync.json.example). Danach Installer erneut starten."
+    fi
+fi
+
+# ---- 11. Abschluss -----------------------------------------------------------
 trap - ERR
 echo
 say 'Fertig.'

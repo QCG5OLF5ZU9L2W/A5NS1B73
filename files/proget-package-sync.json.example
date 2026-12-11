@@ -1,0 +1,11 @@
+{
+ "feed_url": "https://repo.example.org/nuget/chocolatey",
+ "packages": [
+  {"id": "chocolatey"},
+  {"id": "firefox", "vendor": "firefox"},
+  {"id": "notepadplusplus", "vendor": "notepadplusplus"}
+ ],
+ "excluded": [
+  {"software": "Beispiel-Fachanwendung", "reason": "Hersteller-Updateverfahren erforderlich."}
+ ]
+}
