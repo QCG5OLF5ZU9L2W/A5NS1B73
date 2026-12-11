@@ -1,0 +1,6 @@
+# Nur Mindestversionen: der Update-Lauf nimmt jeweils die neueste Version.
+# Exakte Reproduktion eines frueheren Stands: PIP_CONSTRAINTS in /etc/default/ansible-self
+# auf eine gesicherte versions.txt (aus /opt/ansible-env/<Stand>/) zeigen lassen.
+ansible-core>=2.18
+ansible-lint>=25.1
+pywinrm>=0.5

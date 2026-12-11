@@ -1,0 +1,87 @@
+# A5NS1B73 – Ansible-Steuerhost für abgesicherte Wartung
+
+Installer und Werkzeuge für einen gehärteten Ansible-Host auf **Debian** (12 oder neuer).
+
+Leitsatz: **Eine Wartung darf fehlschlagen, aber nie dazu führen, dass ein Dienst nicht verfügbar ist.**
+Das gilt auch für Ansible selbst: Eine neue Version wird erst gebaut und geprüft und dann
+atomar aktiviert. Scheitert etwas, bleibt die bisherige Version aktiv.
+
+Lizenz: AGPL-3.0-or-later.
+
+## Installation
+
+Direkt als `root`, ohne `sudo`:
+
+```bash
+apt-get update && apt-get install -y git
+git clone https://github.com/QCG5OLF5ZU9L2W/A5NS1B73 /opt/a5ns1b73
+/opt/a5ns1b73/install.sh
+```
+
+oder
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/QCG5OLF5ZU9L2W/A5NS1B73/main/install.sh | bash
+```
+
+Der Installer ist wiederholbar. Er sichert jede Datei, die er ändert, nach
+`/root/a5-backup-<Zeitstempel>/` und löscht nichts.
+
+### Reproduzierbarkeit
+
+| Was | Wie |
+|---|---|
+| Genau ein Stand dieses Repositorys | `A5_REF=<Tag oder Commit>` vor dem Aufruf setzen |
+| Genau dieselben Python-Pakete | `versions.txt` aus `/opt/ansible-env/<Stand>/` sichern und als `PIP_CONSTRAINTS` in `/etc/default/ansible-self` eintragen |
+
+Jede gebaute Umgebung enthält `versions.txt`, `collections.txt` und `repo-commit.txt`.
+
+### Einstellungen des Installers
+
+| Variable | Standard | Wirkung |
+|---|---|---|
+| `A5_REF` | `main` | Stand des Repositorys |
+| `A5_SSH_HARDEN` | `yes` | SSH nur mit Schlüssel. Greift nur, wenn `/root/.ssh/authorized_keys` nicht leer ist |
+| `A5_FIREWALL` | `yes` | nftables: eingehend nur SSH |
+| `A5_SSH_FROM` | leer | SSH nur aus diesen IPv4-Netzen, z. B. `192.0.2.0/24` |
+| `A5_KERBEROS` | `no` | Kerberos für WinRM |
+| `A5_SKIP_ANSIBLE` | `no` | nur das System vorbereiten |
+
+## Was installiert wird
+
+- **Aus den Debian-Quellen:** `git`, `python3`, `python3-venv`, `openssh-client`,
+  `unattended-upgrades`, `nftables`, `auditd`.
+- **Ansible** nach der Empfehlung des Projekts mit `pip` in einer eigenen Python-Umgebung
+  (`/opt/ansible-env/<Zeitstempel>`), nicht aus dem Debian-Paket. `aktiv` und `vorher`
+  sind Symlinks; `/usr/local/bin/ansible*` zeigt auf `aktiv`.
+- **Collections** aus Ansible Galaxy in dieselbe Umgebung (siehe `requirements.yml`).
+- **Härtung:** automatische Debian-Sicherheitsupdates, SSH nur mit Schlüssel,
+  eingehende Firewall, auditd-Regeln, begrenztes Journal.
+
+Ausgehende Firewall-Regeln, Inventar, Vault und Playbooks sind standortabhängig und
+gehören in ein **privates** Repository.
+
+## ansible-version
+
+```
+ansible-version --status       aktive und vorherige Umgebung, letztes Ergebnis
+ansible-version --update-now   bauen, prüfen, aktivieren
+ansible-version --check        bauen und prüfen, nicht aktivieren
+ansible-version --rollback     auf die vorherige Umgebung zurückschalten
+```
+
+Ein Timer prüft täglich, ob ein Lauf fällig ist: am ersten Dienstag im Monat, nach einem
+Fehlschlag täglich, spätestens nach 35 Tagen. Aktiviert wird nur, wenn die gemeinsame
+Wartungssperre (`/run/lock/a5-maintenance.lock`) frei ist.
+
+Prüfungen vor dem Aktivieren: Start von Ansible, Collections, lokaler Testlauf,
+WinRM-Bibliothek. Mit `SITE_DIR` in `/etc/default/ansible-self` zusätzlich Syntaxprüfung
+aller Playbooks, `ansible-lint` und optional ein nur lesender Probelauf (`CHECK_PLAYBOOK`).
+
+Ergebnis in `/var/lib/ansible-self/last-run` (`key=value`):
+`time`, `epoch`, `result`, `message`, `last_ok_epoch`, `attempt_day`, `attempts`, `versions`.
+
+## Regeln für Beiträge
+
+Siehe `AGENTS.md`. Kurz: nichts Standortbezogenes (Hostnamen, Adressen, Domains, Zugangsdaten,
+auch kein verschlüsselter Vault) in dieses Repository.

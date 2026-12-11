@@ -1,0 +1,10 @@
+# Nichts Standortbezogenes gehoert in dieses Repository.
+*.vault
+vault/
+inventory/
+host_vars/
+group_vars/
+*.key
+*.pem
+.env
+__pycache__/

@@ -1,0 +1,9 @@
+## Aenderungen an Ansible, Zugaengen und Zeitplaenen nachvollziehbar machen.
+-w /etc/ansible -p wa -k a5-ansible
+-w /opt/ansible-env -p wa -k a5-ansible
+-w /usr/local/sbin -p wa -k a5-programme
+-w /etc/systemd/system -p wa -k a5-units
+-w /etc/default/ansible-self -p wa -k a5-ansible
+-w /root/.ssh -p wa -k a5-ssh
+-w /etc/ssh/sshd_config.d -p wa -k a5-ssh
+-w /etc/nftables.conf -p wa -k a5-firewall

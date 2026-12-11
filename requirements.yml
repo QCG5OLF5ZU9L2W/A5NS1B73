@@ -1,0 +1,8 @@
+---
+# Nur Mindestversionen (siehe requirements.txt).
+collections:
+  - name: ansible.posix
+  - name: ansible.windows
+  - name: community.general
+  - name: community.windows
+  - name: chocolatey.chocolatey

@@ -1,0 +1,19 @@
+#!/usr/sbin/nft -f
+# Vom Installer verwaltet. Eingehend nur SSH; ausgehende Beschraenkungen sind
+# standortabhaengig und gehoeren ins private Standort-Repository.
+flush ruleset
+
+table inet a5_filter {
+    chain input {
+        type filter hook input priority filter; policy drop;
+        ct state established,related accept
+        ct state invalid drop
+        iif "lo" accept
+        meta l4proto { icmp, ipv6-icmp } accept
+        @SSH_RULE@
+        limit rate 6/minute log prefix "a5-drop-in: "
+    }
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+}
