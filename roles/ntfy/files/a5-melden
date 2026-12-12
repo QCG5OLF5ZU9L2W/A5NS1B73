@@ -1,0 +1,37 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# a5-melden <Ergebnis> <Meldung> - Meldung per ntfy verschicken.
+#
+# Ziel:   /etc/a5/ntfy.conf   (NTFY_URL=https://ntfy.example.org/thema)
+# Token:  /etc/a5/ntfy.token  (optional, nur fuer root lesbar; kommt aus dem Vault)
+# Exit 0, wenn die Meldung angenommen wurde; sonst 1 (Aufrufer entscheiden selbst).
+set -Euo pipefail
+umask 077
+
+CONF=${A5_NTFY_CONF:-/etc/a5/ntfy.conf}
+TOKEN_FILE=${A5_NTFY_TOKEN_FILE:-/etc/a5/ntfy.token}
+NTFY_URL=
+NTFY_TIMEOUT=30
+NTFY_RETRIES=3
+# shellcheck disable=SC1090
+[[ -r $CONF ]] && . "$CONF"
+
+result=${1:?Ergebnis fehlt}
+message=${2:-}
+[[ $NTFY_URL == https://* ]] || { echo "a5-melden: kein ntfy-Ziel (NTFY_URL in $CONF)." >&2; exit 1; }
+
+case $result in
+    FAILED_LOCKED) priority=urgent ;;
+    FAILED_*)      priority=high ;;
+    PARTIAL)       priority=default ;;
+    *)             priority=low ;;
+esac
+
+args=(--silent --show-error --fail --max-time "$NTFY_TIMEOUT" --retry "$NTFY_RETRIES"
+      -H "Title: $(hostname -f 2>/dev/null || hostname): $result"
+      -H "Priority: $priority" -H "Tags: a5")
+# Token ueber eine Header-Datei uebergeben, damit es nicht in der Prozessliste steht.
+if [[ -s $TOKEN_FILE ]]; then
+    args+=(-H "@$TOKEN_FILE")
+fi
+curl "${args[@]}" --data-binary "${message:-$result}" "$NTFY_URL" >/dev/null

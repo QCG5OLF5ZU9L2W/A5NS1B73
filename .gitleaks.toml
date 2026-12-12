@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Absichtlich oeffentliches Test-Passwort fuer den Syntax-Check in der CI"
+paths = ['''tests/vault-ci-passwort\.txt''']

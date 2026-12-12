@@ -1,0 +1,65 @@
+---
+- name: Standortdaten vorhanden
+  ansible.builtin.assert:
+    that:
+      - a5_hostname is defined and a5_hostname | length > 0
+      - a5_domain is defined and a5_domain | length > 0
+    fail_msg: a5_hostname und a5_domain fehlen im Inventar (host_vars).
+    quiet: true
+
+- name: Pakete aus den Debian-Quellen
+  ansible.builtin.apt:
+    name: "{{ common_pakete + common_pakete_zusatz }}"
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+  async: "{{ common_apt_zeitlimit }}"
+  poll: 10
+
+- name: Hostname
+  ansible.builtin.hostname:
+    name: "{{ a5_hostname }}"
+    use: systemd
+
+- name: Eigener Name in /etc/hosts
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s'
+    line: "127.0.1.1 {{ a5_hostname }}.{{ a5_domain }} {{ a5_hostname }}"
+    backup: true
+    mode: "0644"
+
+- name: Automatische Debian-Updates
+  ansible.builtin.copy:
+    src: apt-auto-upgrades
+    dest: /etc/apt/apt.conf.d/52a5-auto-upgrades
+    mode: "0644"
+
+- name: Journal begrenzen
+  ansible.builtin.template:
+    src: journald-a5.conf.j2
+    dest: /etc/systemd/journald.conf.d/50-a5.conf
+    mode: "0644"
+  notify: Journald neu starten
+
+- name: Verzeichnisse
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /etc/a5, mode: "0755" }
+    - { path: /var/log/a5, mode: "0750" }
+    - { path: /var/lib/a5, mode: "0755" }
+
+- name: Dienste aktiv
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - unattended-upgrades.service
+    - apt-daily.timer
+    - apt-daily-upgrade.timer
+    - chrony.service

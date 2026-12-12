@@ -1,0 +1,105 @@
+---
+- name: Standortdaten fuer ProGet vorhanden
+  ansible.builtin.assert:
+    that:
+      - proget_hostname | length > 0
+      - proget_tls_quelle in ['selbst', 'datei']
+    fail_msg: proget_hostname fehlt oder proget_tls_quelle ist nicht selbst/datei.
+    quiet: true
+
+- name: Docker und nginx aus den Debian-Quellen
+  ansible.builtin.apt:
+    name: [docker.io, nginx, openssl]
+    state: present
+    install_recommends: false
+
+- name: Datenverzeichnisse
+  ansible.builtin.file:
+    path: "{{ proget_daten }}/{{ item }}"
+    state: directory
+    mode: "0750"
+  loop: ["", packages, database, backups]
+
+- name: Einstellungen
+  ansible.builtin.template:
+    src: proget.default.j2
+    dest: /etc/default/proget
+    mode: "0644"
+  notify: ProGet neu starten
+
+- name: Dienst
+  ansible.builtin.copy:
+    src: proget.service
+    dest: /etc/systemd/system/proget.service
+    mode: "0644"
+  notify: [Systemd neu laden, ProGet neu starten]
+
+- name: Systemd-Aenderungen sofort wirksam
+  ansible.builtin.meta: flush_handlers
+
+- name: Docker und ProGet aktiv (der erste Start laedt das Abbild)
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [docker.service, proget.service]
+
+# ---- TLS
+- name: Verzeichnis fuer das Zertifikat
+  ansible.builtin.file:
+    path: "{{ proget_tls_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Selbstsigniertes Zertifikat (nur wenn keines vorhanden ist)
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -x509
+      - -newkey
+      - ec
+      - -pkeyopt
+      - ec_paramgen_curve:P-256
+      - -nodes
+      - -days
+      - "{{ proget_tls_gueltig_tage }}"
+      - -subj
+      - "/CN={{ proget_hostname }}"
+      - -addext
+      - "subjectAltName=DNS:{{ proget_hostname }}"
+      - -keyout
+      - "{{ proget_tls_dir }}/key.pem"
+      - -out
+      - "{{ proget_tls_dir }}/fullchain.pem"
+    creates: "{{ proget_tls_dir }}/fullchain.pem"
+  when: proget_tls_quelle == 'selbst'
+  notify: Nginx pruefen und neu laden
+
+- name: Zertifikat vorhanden
+  ansible.builtin.stat:
+    path: "{{ proget_tls_dir }}/{{ item }}"
+  loop: [fullchain.pem, key.pem]
+  register: proget_tls
+
+- name: Warnung, wenn das Zertifikat fehlt
+  ansible.builtin.debug:
+    msg: >-
+      WARNUNG: nginx fuer ProGet nicht eingerichtet, Zertifikat fehlt unter
+      {{ proget_tls_dir }} (fullchain.pem, key.pem). Ablegen und bootstrap.sh erneut starten.
+  when: proget_tls.results | rejectattr('stat.exists') | list | length > 0
+
+- name: Nginx vor ProGet
+  ansible.builtin.template:
+    src: nginx-proget.conf.j2
+    dest: /etc/nginx/conf.d/proget.conf
+    mode: "0644"
+    backup: true
+  when: proget_tls.results | rejectattr('stat.exists') | list | length == 0
+  notify: Nginx pruefen und neu laden
+
+- name: Nginx aktiv
+  ansible.builtin.systemd_service:
+    name: nginx.service
+    enabled: true
+    state: started

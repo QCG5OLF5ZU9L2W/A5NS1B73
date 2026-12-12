@@ -1,0 +1,7 @@
+# Anwendungskatalog (Chocolatey-Paket-IDs), vom Paketabruf in ProGet vorgehalten.
+app_katalog:
+  - id: chocolatey
+  - id: firefox
+    vendor: firefox
+  - id: notepadplusplus
+    vendor: notepadplusplus

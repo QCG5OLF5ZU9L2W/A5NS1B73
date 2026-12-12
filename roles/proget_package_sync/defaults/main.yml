@@ -1,0 +1,9 @@
+---
+# Der Paketabruf fuellt die lokale ProGet-Instanz aus dem Katalog (app_katalog).
+# HTTP nur ueber 127.0.0.1: der Verkehr verlaesst den Host nicht.
+proget_package_sync_feed_url: "http://127.0.0.1:{{ proget_port | default(8624) }}/nuget/{{ proget_feed_name | default('chocolatey') }}"
+proget_package_sync_pakete: "{{ app_katalog | default([{'id': 'chocolatey'}]) }}"
+proget_package_sync_ausnahmen: []
+proget_package_sync_api_key: "{{ vault_proget_api_key | default('') }}"
+proget_package_sync_zeitplan: "*-*-* 23:00"
+proget_package_sync_zeitlimit: 2h

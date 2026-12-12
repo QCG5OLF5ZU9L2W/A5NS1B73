@@ -1,0 +1,20 @@
+---
+- name: Meldeprogramm
+  ansible.builtin.copy:
+    src: a5-melden
+    dest: /usr/local/sbin/a5-melden
+    mode: "0755"
+
+- name: Ziel fuer Meldungen
+  ansible.builtin.template:
+    src: ntfy.conf.j2
+    dest: /etc/a5/ntfy.conf
+    mode: "0644"
+
+- name: Zugangstoken aus dem Vault
+  ansible.builtin.copy:
+    content: "Authorization: Bearer {{ ntfy_token }}\n"
+    dest: /etc/a5/ntfy.token
+    mode: "0600"
+  no_log: true
+  when: ntfy_token | length > 0

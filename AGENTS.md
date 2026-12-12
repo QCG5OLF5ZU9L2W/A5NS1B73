@@ -41,7 +41,14 @@ Jeder Updater schreibt atomar eine `last-run`-Datei (`key=value`) mit
 | `FAILED_ROLLED_BACK` | Fehler, auf vorherigen Stand zurückgesetzt |
 | `FAILED_LOCKED` | Fehler und Wiederherstellung gescheitert; Sperre bleibt, Alarm |
 
+## Aufbau
+- `bootstrap.sh`: Installer und Updater in einem; baut Ansible und startet `playbooks/ansible_host.yml`.
+- `roles/<name>/`: eine Rolle je Aufgabe, Variablen mit Standardwert in `defaults/main.yml`.
+- Ein Modul ist eine Rolle plus eine Inventar-Gruppe. Das Inventar beschreibt Zustand, nie Ablauf.
+- Neue Variablen nur, wo die Lebensrealität sie braucht; jede mit Standardwert und Kommentar.
+- `archiv/`: abgelöste Ansätze, nur zum Nachlesen. Nichts löschen, verschieben.
+
 ## Vor jedem Commit
-- `bash -n` und nach Möglichkeit `shellcheck` für alle Skripte.
+- `shellcheck`, `yamllint`, `ansible-lint` (Profil production), Syntax-Check, Unit-Tests (siehe README).
 - Suche nach Standortbezug und Geheimnissen (z. B. `gitleaks`).
 - Sprache in Kommentaren, Meldungen und Doku: Deutsch.

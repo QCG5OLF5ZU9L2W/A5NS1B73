@@ -1,0 +1,13 @@
+---
+- name: SSH neu laden
+  ansible.builtin.systemd_service:
+    name: ssh.service
+    state: reloaded
+
+- name: Firewall laden
+  ansible.builtin.command: /usr/sbin/nft -f /etc/nftables.conf
+  changed_when: true
+
+- name: Audit-Regeln laden
+  ansible.builtin.command: /usr/sbin/augenrules --load
+  changed_when: true

@@ -1,0 +1,334 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Stabile Chocolatey-Pakete samt Abhaengigkeiten ueber einen ProGet-Feed abrufen,
+damit ProGet sie vorhaelt. Paketskripte werden nie ausgefuehrt.
+
+Einstellungen: /etc/proget-package-sync.json (oder PROGET_SYNC_CONFIG)
+  feed_url      HTTPS-Adresse des NuGet/Chocolatey-Feeds; HTTP nur zur lokalen
+                ProGet-Instanz (127.0.0.1, ::1, localhost)
+  packages      [{"id": "...", "vendor": "<optional: Name aus vendor_sources>"}]
+  api_key_file  optional, Standard /etc/proget-package-sync.api-key
+  state_file    optional, Standard /var/lib/proget-package-sync/status.json
+  vendor_sources optional: {"name": {"url": "https://...", "field": "..."}}
+Ergebnis: status.json (Paketbericht) und last-run (Ergebnisvertrag) im selben Verzeichnis.
+Exit 0 bei OK und PARTIAL (nur Rueckstaende gegenueber dem Hersteller), sonst 1."""
+import base64
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import ssl
+import stat
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from datetime import datetime
+
+CONFIG = Path(os.environ.get('PROGET_SYNC_CONFIG', '/etc/proget-package-sync.json'))
+DEFAULT_STATE = '/var/lib/proget-package-sync/status.json'
+DEFAULT_KEY = '/etc/proget-package-sync.api-key'
+VENDOR_SOURCES = {
+    'firefox': {'url': 'https://product-details.mozilla.org/1.0/firefox_versions.json', 'field': 'LATEST_FIREFOX_VERSION'},
+    'thunderbird': {'url': 'https://product-details.mozilla.org/1.0/thunderbird_versions.json', 'field': 'LATEST_THUNDERBIRD_VERSION'},
+    'notepadplusplus': {'url': 'https://api.github.com/repos/notepad-plus-plus/notepad-plus-plus/releases/latest', 'field': 'tag_name'},
+    'nextcloud-client': {'url': 'https://api.github.com/repos/nextcloud-releases/desktop/releases/latest', 'field': 'tag_name'}}
+ATOM = '{http://www.w3.org/2005/Atom}'
+DATA = '{http://schemas.microsoft.com/ado/2007/08/dataservices}'
+ID_PATTERN = re.compile(r'[A-Za-z0-9_.-]+\Z')
+LOOPBACK = ('127.0.0.1', '::1', 'localhost')
+
+def allowed_scheme(parsed):
+    """HTTPS immer, HTTP nur zur lokalen Instanz (der Verkehr verlaesst den Host nicht)."""
+    return parsed.scheme == 'https' or (parsed.scheme == 'http' and parsed.hostname in LOOPBACK)
+
+def log(message):
+    print(datetime.now().astimezone().isoformat(timespec='seconds') + ' ' + message, flush=True)
+
+def version(value):
+    value = re.sub(r'^(v)', '', str(value), flags=re.I)
+    value = re.sub(r'esr$', '', value, flags=re.I)
+    if not re.fullmatch(r'\d+(?:\.\d+)*', value):
+        raise ValueError('Keine unterstuetzte stabile Versionsnummer: ' + value)
+    parts = tuple(int(part) for part in value.split('.'))
+    return parts + (0,) * max(0, 8 - len(parts))
+
+def fits(candidate, constraint):
+    if not constraint:
+        return True
+    current = version(candidate)
+    if constraint.startswith(('(', '[')):
+        if constraint[-1:] not in (')', ']'):
+            raise ValueError('Ungueltiger Versionsbereich: ' + constraint)
+        inner = constraint[1:-1]
+        if ',' not in inner:
+            if constraint[0] != '[' or constraint[-1] != ']':
+                raise ValueError('Ungueltige exakte Version: ' + constraint)
+            return current == version(inner)
+        lo, hi = (x.strip() for x in inner.split(',', 1))
+        return (not lo or current > version(lo) or
+                (constraint[0] == '[' and current == version(lo))) and (
+                not hi or current < version(hi) or
+                (constraint[-1] == ']' and current == version(hi)))
+    return current >= version(constraint)
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+class Sync:
+    def __init__(self, config):
+        self.config = config
+        self.base = config['feed_url'].rstrip('/')
+        origin = urllib.parse.urlsplit(self.base)
+        if not allowed_scheme(origin) or origin.username or origin.query or origin.fragment:
+            raise ValueError('feed_url muss eine HTTPS-Adresse (HTTP nur lokal) ohne Zugangsdaten sein.')
+        self.origin = (origin.scheme, origin.netloc)
+        self.headers = {}
+        credential_file = Path(config.get('api_key_file', DEFAULT_KEY))
+        if credential_file.exists():
+            info = credential_file.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid():
+                raise ValueError('API-Key-Datei muss dem Benutzer gehoeren und nur fuer ihn lesbar sein.')
+            key = credential_file.read_text().strip()
+            if not key or '\n' in key or '\r' in key:
+                raise ValueError('Ungueltiger API-Key.')
+            self.headers['Authorization'] = 'Basic ' + base64.b64encode(('api:' + key).encode()).decode()
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        self.seen = set()
+        self.metadata = {}
+        self.downloads = []
+
+    def open(self, url, package=False):
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.username or not (parsed.scheme == 'https' or
+                                   (package and (parsed.scheme, parsed.netloc) == self.origin)):
+            raise ValueError('Unzulaessige Download-Adresse.')
+        headers = {'User-Agent': 'ProGet-Package-Sync/1.0', 'Accept': 'application/atom+xml' if package else 'application/json'}
+        if package:
+            if (parsed.scheme, parsed.netloc) != self.origin:
+                raise ValueError('Feed verweist auf anderen Ursprung; Abbruch ohne Zugangsdatenweitergabe.')
+            headers.update(self.headers)
+        try:
+            return self.opener.open(urllib.request.Request(url, headers=headers), timeout=90)
+        except urllib.error.HTTPError as error:
+            raise RuntimeError(f'HTTP {error.code}; Zugang, Paketquelle oder Rate-Limit pruefen.') from None
+        except urllib.error.URLError:
+            raise RuntimeError('Netzwerk- oder TLS-Fehler beim Abruf.') from None
+
+    def small(self, url, package=False):
+        with self.open(url, package) as response:
+            data = response.read(8 * 1024 * 1024 + 1)
+        if len(data) > 8 * 1024 * 1024:
+            raise RuntimeError('Metadaten groesser als 8 MiB.')
+        return data
+
+    def candidates(self, package_id, all_versions=False):
+        if not ID_PATTERN.fullmatch(package_id):
+            raise ValueError('Ungueltige Paket-ID.')
+        key = package_id.lower(), all_versions
+        if key in self.metadata:
+            return self.metadata[key]
+        query = {'id': "'" + package_id + "'"}
+        url = self.base + '/FindPackagesById()?' + urllib.parse.urlencode(query)
+        result = []
+        pages = set()
+        while url:
+            if url in pages or len(pages) >= 25:
+                raise RuntimeError('Zu viele oder zyklische Metadatenseiten.')
+            pages.add(url)
+            root = ET.fromstring(self.small(url, True))
+            if root.tag != ATOM + 'feed':
+                raise RuntimeError('NuGet-Feed lieferte keine Atom-Paketliste.')
+            for entry in root.findall(ATOM + 'entry'):
+                item = {node.tag.removeprefix(DATA): node.text or ''
+                        for node in entry.iter() if node.tag.startswith(DATA)}
+                if not item.get('Id'):
+                    item['Id'] = (entry.findtext(ATOM + 'title') or '').strip()
+                if item.get('Id', '').lower() != package_id.lower():
+                    continue
+                try:
+                    version(item['Version'])
+                except (KeyError, ValueError):
+                    continue
+                if item.get('IsPrerelease', '').lower() == 'true':
+                    continue
+                result.append(item)
+            next_link = next((node.get('href') for node in root.findall(ATOM + 'link')
+                              if node.get('rel') == 'next'), None)
+            url = urllib.parse.urljoin(url, next_link) if next_link else None
+        result.sort(key=lambda item: version(item['Version']), reverse=True)
+        self.metadata[key] = result
+        return result
+
+    def choose(self, package_id, constraint=''):
+        options = [item for item in self.candidates(package_id) if fits(item['Version'], constraint)]
+        if not options:
+            options = [item for item in self.candidates(package_id, True) if fits(item['Version'], constraint)]
+        if not options:
+            raise RuntimeError(f'Kein stabiles Paket fuer {package_id} {constraint} gefunden.')
+        return options[0]
+
+    def cache(self, item, depth=0):
+        package_id, package_version = item['Id'], item['Version']
+        identity = package_id.lower(), package_version
+        if identity in self.seen:
+            return
+        if depth > 20 or len(self.seen) >= 150:
+            raise RuntimeError('Abhaengigkeitslimit erreicht.')
+        if not ID_PATTERN.fullmatch(package_id):
+            raise ValueError('Ungueltige Paket-ID in Antwort.')
+        algorithm = item.get('PackageHashAlgorithm', '').lower().replace('-', '')
+        expected = item.get('PackageHash', '')
+        if algorithm not in ('sha256', 'sha512') or not expected:
+            raise RuntimeError(f'{package_id}: kein SHA256/SHA512-Pakethash in Metadaten.')
+        log(f'Lade in ProGet-Cache: {package_id} {package_version}')
+        url = self.base + '/package/' + urllib.parse.quote(package_id, safe='') + '/' + urllib.parse.quote(package_version, safe='')
+        with tempfile.TemporaryFile() as archive:
+            digest = hashlib.new(algorithm)
+            size = 0
+            with self.open(url, True) as response:
+                while chunk := response.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > 512 * 1024 * 1024:
+                        raise RuntimeError('Paket groesser als 512 MiB; Abbruch.')
+                    digest.update(chunk)
+                    archive.write(chunk)
+            if base64.b64encode(digest.digest()).decode() != expected:
+                raise RuntimeError(f'Pakethash stimmt nicht: {package_id} {package_version}')
+            archive.seek(0)
+            with zipfile.ZipFile(archive) as package:
+                nuspecs = [info for info in package.infolist() if info.filename.lower().endswith('.nuspec')
+                           and '/' not in info.filename and '\\' not in info.filename]
+                if len(nuspecs) != 1 or nuspecs[0].file_size > 2 * 1024 * 1024:
+                    raise RuntimeError('Kein eindeutiges, begrenztes NuSpec im Paket.')
+                root = ET.fromstring(package.read(nuspecs[0]))
+            values = {node.tag.rsplit('}', 1)[-1]: node.text for node in root.iter()
+                      if node.tag.rsplit('}', 1)[-1] in ('id', 'version')}
+            if (values.get('id', '').lower() != package_id.lower() or
+                    version(values.get('version', '')) != version(package_version)):
+                raise RuntimeError('Paketidentitaet im NuSpec stimmt nicht.')
+            self.seen.add(identity)
+            self.downloads.append({'id': package_id, 'version': package_version,
+                                   'bytes': size, 'hash_algorithm': algorithm, 'hash': expected})
+            for dep in root.iter():
+                if dep.tag.rsplit('}', 1)[-1] == 'dependency':
+                    self.cache(self.choose(dep.attrib['id'], dep.attrib.get('version', '')), depth + 1)
+
+    def vendor(self, source):
+        allowed = dict(VENDOR_SOURCES, **self.config.get('vendor_sources', {}))
+        if source not in allowed:
+            raise ValueError('Unbekannte Herstellerquelle: ' + str(source))
+        url, field = allowed[source]['url'], allowed[source]['field']
+        data = json.loads(self.small(url))
+        if data.get('prerelease') or data.get('draft'):
+            raise RuntimeError('Hersteller meldet eine Vorabversion als latest.')
+        value = str(data[field])
+        version(value)
+        return value
+
+    def run(self):
+        report = {'checked_at': datetime.now().astimezone().isoformat(), 'feed_url': self.base,
+                  'packages': [], 'excluded': self.config.get('excluded', []), 'errors': 0, 'lagging': 0}
+        for policy in self.config['packages']:
+            record = {'id': policy['id']}
+            report['packages'].append(record)
+            try:
+                selected = self.choose(policy['id'])
+                record['package_version'] = selected['Version']
+                self.cache(selected)
+                record['status'] = 'cached_catalog_latest'
+                if policy.get('vendor'):
+                    upstream = self.vendor(policy['vendor'])
+                    record['vendor_version'] = upstream
+                    if version(selected['Version']) < version(upstream):
+                        record['status'] = 'vendor_newer_than_package'
+                        report['errors'] += 1
+                        report['lagging'] += 1
+                        log(f'RUECKSTAND {policy["id"]}: Paket {selected["Version"]}; Hersteller {upstream}')
+                    else:
+                        record['status'] = 'cached_vendor_checked'
+                        log(f'AKTUELL {policy["id"]}: {selected["Version"]}; Hersteller {upstream}')
+                else:
+                    log(f'KATALOG-AKTUELL {policy["id"]}: {selected["Version"]}; kein Herstellervergleich konfiguriert.')
+            except Exception as error:
+                record['status'] = 'error'
+                record['error'] = str(error)
+                report['errors'] += 1
+                log(f'FEHLER {policy["id"]}: {error}')
+        report['cached_packages'] = self.downloads
+        report['scope'] = 'nupkg_and_dependencies_only; external installers are not internalized'
+        return report
+
+def atomic_text(path, text, mode):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix='.' + path.name + '-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as output:
+            os.fchmod(output.fileno(), mode)
+            output.write(text)
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+def save_report(report, state):
+    atomic_text(state, json.dumps(report, indent=2, ensure_ascii=False) + '\n', 0o600)
+
+def outcome(report):
+    real = report['errors'] - report.get('lagging', 0)
+    if real:
+        return 'FAILED_ONLINE', f'{real} Paket(e) nicht abrufbar; {report.get("lagging", 0)} Rueckstaende.'
+    if report.get('lagging'):
+        return 'PARTIAL', f'Alle Pakete abgerufen; {report["lagging"]} liegen hinter der Herstellerversion.'
+    return 'OK', f'{len(report["cached_packages"])} Pakete samt Abhaengigkeiten aktuell.'
+
+def save_last_run(state, result, message, now=None):
+    path = state.parent / 'last-run'
+    old = {}
+    if path.exists():
+        old = dict(line.split('=', 1) for line in path.read_text().splitlines() if '=' in line)
+    now = now or datetime.now().astimezone()
+    day = now.strftime('%Y-%m-%d')
+    attempts = int(old.get('attempts', '0') or 0) + 1 if old.get('attempt_day') == day else 1
+    last_ok = int(now.timestamp()) if result == 'OK' else int(old.get('last_ok_epoch', '0') or 0)
+    atomic_text(path, ''.join(f'{k}={v}\n' for k, v in (
+        ('time', now.isoformat(timespec='seconds')), ('epoch', int(now.timestamp())), ('result', result),
+        ('message', ' '.join(str(message).split())), ('last_ok_epoch', last_ok),
+        ('attempt_day', day), ('attempts', attempts))), 0o644)
+
+def main():
+    if os.geteuid() != 0:
+        raise RuntimeError('Als root ausfuehren.')
+    os.umask(0o077)
+    with open('/run/proget-package-sync.lock', 'w') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log('Ein Paketabruf laeuft bereits.')
+            return 0
+        config = json.loads(CONFIG.read_text())
+        state = Path(config.get('state_file', DEFAULT_STATE))
+        try:
+            report = Sync(config).run()
+            save_report(report, state)
+            result, message = outcome(report)
+        except Exception as error:
+            save_last_run(state, 'FAILED_ONLINE', str(error))
+            raise
+        save_last_run(state, result, message)
+        log(f'ERGEBNIS: {result} - {message} Status: {state}')
+        return 0 if result in ('OK', 'PARTIAL') else 1
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except Exception as error:
+        log('FEHLER: ' + str(error))
+        sys.exit(1)
+

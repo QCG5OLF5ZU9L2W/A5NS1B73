@@ -1,0 +1,63 @@
+---
+- name: Admin-Netze gesetzt (sonst sperrt die Firewall aus)
+  ansible.builtin.assert:
+    that: hardening_admin_netze | length > 0
+    fail_msg: a5_admin_netze fehlt im Inventar; ohne Admin-Netz wuerde SSH gesperrt.
+    quiet: true
+
+- name: Pakete fuer die Haertung
+  ansible.builtin.apt:
+    name: [nftables, auditd, openssh-server]
+    state: present
+    install_recommends: false
+
+# ---- SSH: nur Schluessel, direkt als root
+- name: Hinterlegte SSH-Schluessel von root
+  ansible.builtin.stat:
+    path: /root/.ssh/authorized_keys
+  register: hardening_authorized_keys
+
+- name: SSH nur mit Schluessel
+  ansible.builtin.copy:
+    src: sshd-a5.conf
+    dest: /etc/ssh/sshd_config.d/50-a5-hardening.conf
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  when: hardening_authorized_keys.stat.size | default(0) > 0
+  notify: SSH neu laden
+
+- name: Warnung, wenn noch kein Schluessel hinterlegt ist
+  ansible.builtin.debug:
+    msg: >-
+      WARNUNG: SSH NICHT gehaertet, /root/.ssh/authorized_keys ist leer.
+      Schluessel hinterlegen (bevorzugt sk-ed25519) und bootstrap.sh erneut starten.
+  when: hardening_authorized_keys.stat.size | default(0) == 0
+
+# ---- Firewall: eingehend nur das Noetige
+- name: Firewall-Regeln (nftables)
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    mode: "0755"
+    backup: true
+    validate: /usr/sbin/nft -c -f %s
+  notify: Firewall laden
+
+- name: Firewall beim Start laden
+  ansible.builtin.systemd_service:
+    name: nftables.service
+    enabled: true
+
+# ---- auditd
+- name: Audit-Regeln
+  ansible.builtin.copy:
+    src: audit-a5.rules
+    dest: /etc/audit/rules.d/50-a5.rules
+    mode: "0640"
+  notify: Audit-Regeln laden
+
+- name: Auditd aktiv
+  ansible.builtin.systemd_service:
+    name: auditd.service
+    enabled: true
+    state: started

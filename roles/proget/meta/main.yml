@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: A5NS1B73
+  description: Ansible-Host – Rolle proget
+  license: AGPL-3.0-or-later
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies: []

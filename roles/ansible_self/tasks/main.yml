@@ -1,0 +1,66 @@
+---
+- name: Verzeichnisse
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - /opt/ansible-env
+    - /var/log/ansible-self
+    - /var/lib/ansible-self
+
+- name: Programme
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/sbin/{{ item }}"
+    mode: "0755"
+  loop:
+    - ansible-version
+    - a5-vault-client
+
+- name: Einstellungen fuer ansible-version
+  ansible.builtin.template:
+    src: ansible-self.default.j2
+    dest: /etc/default/ansible-self
+    mode: "0644"
+    backup: true
+
+- name: Dienst
+  ansible.builtin.copy:
+    src: ansible-self-update.service
+    dest: /etc/systemd/system/ansible-self-update.service
+    mode: "0644"
+  notify: Systemd neu laden
+
+- name: Zeitplan
+  ansible.builtin.template:
+    src: ansible-self-update.timer.j2
+    dest: /etc/systemd/system/ansible-self-update.timer
+    mode: "0644"
+  notify: Systemd neu laden
+
+- name: Vorhandene Programme in /usr/local/bin
+  ansible.builtin.stat:
+    path: "/usr/local/bin/{{ item }}"
+  loop: "{{ ansible_self_programme }}"
+  register: ansible_self_links
+
+- name: Programme der aktiven Umgebung verlinken (fremde Dateien bleiben unberuehrt)
+  ansible.builtin.file:
+    src: "/opt/ansible-env/aktiv/bin/{{ item.item }}"
+    dest: "/usr/local/bin/{{ item.item }}"
+    state: link
+    force: true
+  loop: "{{ ansible_self_links.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not item.stat.exists or item.stat.islnk
+
+- name: Systemd-Aenderungen sofort wirksam
+  ansible.builtin.meta: flush_handlers
+
+- name: Zeitplan aktiv
+  ansible.builtin.systemd_service:
+    name: ansible-self-update.timer
+    enabled: true
+    state: started

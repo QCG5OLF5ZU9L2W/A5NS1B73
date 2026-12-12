@@ -1,0 +1,6 @@
+---
+# Ziel und Zugang fuer Meldungen. Leeres Ziel: a5-melden meldet nur lokal einen Fehler.
+ntfy_url: "{{ a5_ntfy_url | default('') }}"
+ntfy_token: "{{ vault_ntfy_token | default('') }}"
+ntfy_zeitlimit: 30
+ntfy_versuche: 3
