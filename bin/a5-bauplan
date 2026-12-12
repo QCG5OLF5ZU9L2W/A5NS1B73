@@ -1,0 +1,65 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# a5-bauplan - haelt fest, woraus dieser Host gebaut ist, damit er jederzeit
+# genauso wieder aufgebaut werden kann (install.sh mit A5_BAUPLAN=<Datei>).
+#
+# Enthalten: Installer-Einstellungen, Stand des Repositorys, exakte Versionen von
+# Ansible, Python-Paketen und Collections, Pruefsumme des ProGet-Abbilds,
+# Einstellungsdateien ohne Geheimnisse, Debian-Paketliste (zur Dokumentation).
+# NICHT enthalten: Geheimnisse (Schluessel, Vault, API-Keys) und Daten (ProGet).
+set -Eeuo pipefail
+umask 077
+P=${A5_PREFIX:-}                     # nur fuer Tests
+OUT=$P/var/lib/a5ns1b73/bauplan
+A5_REPO=/opt/a5ns1b73
+# shellcheck disable=SC1091
+[[ -r $P/etc/default/ansible-self ]] && . "$P/etc/default/ansible-self"
+ENV=$P/opt/ansible-env/aktiv
+mkdir -p "$OUT"
+D=$(mktemp -d "$OUT/.neu-XXXXXX")
+trap 'rm -rf -- "$D"' EXIT
+mkdir -p "$D/etc"
+
+date --iso-8601=seconds > "$D/erstellt"
+git -C "$A5_REPO" rev-parse HEAD > "$D/repo-commit" 2>/dev/null || echo unbekannt > "$D/repo-commit"
+( . "$P/etc/os-release" 2>/dev/null; echo "${ID:-?} ${VERSION_ID:-?}" ) > "$D/debian"
+dpkg-query -W -f='${Package}=${Version}\n' > "$D/debian-pakete.txt" 2>/dev/null || true
+
+for f in etc/a5ns1b73/install.conf etc/default/ansible-self etc/default/proget etc/proget-package-sync.json; do
+    [[ -r $P/$f ]] && cp -- "$P/$f" "$D/etc/$(basename "$f")"
+done
+
+if [[ -x $ENV/bin/python ]]; then
+    "$ENV/bin/python" -m pip freeze > "$D/versions.txt"
+    ANSIBLE_COLLECTIONS_PATH=$ENV/collections "$ENV/bin/ansible-galaxy" collection list --format json 2>/dev/null |
+    "$ENV/bin/python" -c '
+import json, sys
+found = {}
+for path, items in json.load(sys.stdin).items():
+    if "/site-packages/" in path:      # mit pip gelieferte Collections nicht festhalten
+        continue
+    for name, info in items.items():
+        found[name] = info["version"]
+print("---\ncollections:")
+for name in sorted(found):
+    print("  - name: %s\n    version: \"==%s\"" % (name, found[name]))
+' > "$D/collections.yml" || rm -f -- "$D/collections.yml"
+fi
+
+if [[ -r $P/etc/default/proget ]] && command -v docker >/dev/null; then
+    # shellcheck disable=SC1091
+    . "$P/etc/default/proget"
+    docker image inspect "$PROGET_IMAGE" --format '{{index .RepoDigests 0}}' > "$D/proget-abbild" 2>/dev/null || rm -f -- "$D/proget-abbild"
+fi
+
+if grep -rEIil '(password|passwort|secret|token|api[-_]?key)[^=:]*[=:] *[^ #]' "$D/etc" >/dev/null 2>&1; then
+    echo 'WARNUNG: Eine Einstellungsdatei sieht nach einem Geheimnis aus. Bauplan pruefen, bevor er das System verlaesst:' >&2
+    grep -rEIil '(password|passwort|secret|token|api[-_]?key)[^=:]*[=:] *[^ #]' "$D/etc" | sed "s|^$D/|  |" >&2
+fi
+
+name=bauplan-$(date +%Y%m%d-%H%M%S).tgz
+tar czf "$OUT/$name" -C "$D" .
+ln -sfn "$name" "$OUT/aktuell.tgz"
+find "$OUT" -maxdepth 1 -name 'bauplan-*.tgz' | sort -r | tail -n +21 | xargs -r rm -f --
+echo "Bauplan: $OUT/$name"
+( cd "$OUT" && sha256sum "$name" )

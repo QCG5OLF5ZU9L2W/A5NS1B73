@@ -9,7 +9,11 @@
 #   git clone https://github.com/QCG5OLF5ZU9L2W/A5NS1B73 /opt/a5ns1b73 && /opt/a5ns1b73/install.sh
 #   curl -fsSL https://raw.githubusercontent.com/QCG5OLF5ZU9L2W/A5NS1B73/main/install.sh | bash
 #
-# Einstellungen ueber Umgebungsvariablen:
+# Einstellungen stehen in /etc/a5ns1b73/install.conf (NAME=wert). Der Installer
+# schreibt die verwendeten Werte dorthin; ein spaeterer Lauf ohne Angaben baut
+# deshalb denselben Host. Umgebungsvariablen haben Vorrang vor der Datei.
+#
+#   A5_BAUPLAN=<datei.tgz>  Host genau so wieder aufbauen, wie a5-bauplan ihn festgehalten hat
 #   A5_REF=<tag|commit>     genau diesen Stand installieren (Reproduzierbarkeit; Standard: main)
 #   A5_SSH_HARDEN=yes|no    SSH haerten (nur wenn root einen Schluessel hinterlegt hat; Standard: yes)
 #   A5_FIREWALL=yes|no      eingehenden Verkehr mit nftables auf SSH beschraenken (Standard: yes)
@@ -23,6 +27,30 @@
 set -Eeuo pipefail
 umask 022
 
+CONF=/etc/a5ns1b73/install.conf
+LOCK_DIR=/etc/a5ns1b73/lock
+SETTINGS=(A5_REPO_URL A5_REF A5_SSH_HARDEN A5_FIREWALL A5_SSH_FROM A5_KERBEROS A5_SKIP_ANSIBLE
+          A5_PROGET_SYNC A5_PROGET A5_PROGET_HOST A5_HTTPS_FROM)
+A5_BAUPLAN=${A5_BAUPLAN:-}
+REF_GIVEN=${A5_REF+x}
+load_conf() {   # Datei lesen, Umgebungsvariablen behalten Vorrang
+    local v; local -A keep=()
+    for v in "${SETTINGS[@]}"; do [[ -n ${!v+x} ]] && keep[$v]=${!v}; done
+    # shellcheck disable=SC1090
+    [[ -r $1 ]] && . "$1"
+    for v in "${!keep[@]}"; do printf -v "$v" '%s' "${keep[$v]}"; done
+}
+if [[ -n $A5_BAUPLAN ]]; then
+    [[ -r $A5_BAUPLAN ]] || { echo "FEHLER: Bauplan nicht lesbar: $A5_BAUPLAN" >&2; exit 1; }
+    PLAN=$(mktemp -d)
+    tar xzf "$A5_BAUPLAN" -C "$PLAN" --no-same-owner
+    [[ -e $CONF ]] || load_conf "$PLAN/etc/install.conf"
+    # Ohne andere Angabe genau den festgehaltenen Stand des Repositorys nehmen.
+    if [[ -z $REF_GIVEN && -s $PLAN/repo-commit && $(cat "$PLAN/repo-commit") != unbekannt ]]; then
+        A5_REF=$(cat "$PLAN/repo-commit")
+    fi
+fi
+load_conf "$CONF"
 A5_REPO_URL=${A5_REPO_URL:-https://github.com/QCG5OLF5ZU9L2W/A5NS1B73}
 A5_REF=${A5_REF:-main}
 A5_DIR=/opt/a5ns1b73
@@ -78,6 +106,24 @@ put_new() {   # nur anlegen, wenn die Datei fehlt (Einstellungen des Betreibers 
 }
 CHANGED=()
 
+# ---- 1b. Bauplan: festgehaltene Einstellungen und Versionen bereitlegen -----
+if [[ -n $A5_BAUPLAN ]]; then
+    say "Bauplan vom $(cat "$PLAN/erstellt" 2>/dev/null || echo '?') wird angewendet"
+    install -d -m 0755 /etc/a5ns1b73 "$LOCK_DIR"
+    for f in versions.txt collections.yml proget-abbild repo-commit; do
+        [[ -s $PLAN/$f ]] && install -m 0644 "$PLAN/$f" "$LOCK_DIR/$f"
+    done
+    [[ -s $PLAN/etc/ansible-self ]] && put_new "$PLAN/etc/ansible-self" /etc/default/ansible-self 0644
+    [[ -s $PLAN/etc/proget-package-sync.json ]] && put_new "$PLAN/etc/proget-package-sync.json" /etc/proget-package-sync.json 0600
+    if [[ -s $PLAN/etc/proget && ! -e /etc/default/proget ]]; then
+        tmp=$(mktemp); cp "$PLAN/etc/proget" "$tmp"
+        # Genau das festgehaltene Abbild (Pruefsumme) statt eines beweglichen Etiketts.
+        [[ -s $PLAN/proget-abbild ]] && sed -i "s|^PROGET_IMAGE=.*|PROGET_IMAGE=$(cat "$PLAN/proget-abbild")|" "$tmp"
+        put_new "$tmp" /etc/default/proget 0644; rm -f -- "$tmp"
+    fi
+fi
+export A5_REF A5_BAUPLAN
+
 # ---- 2. Start ueber curl: Repository holen und von dort weiterlaufen --------
 SELF=${BASH_SOURCE[0]:-}
 if [[ -z $SELF || ! -f $(dirname "$SELF")/bin/ansible-version ]]; then
@@ -113,6 +159,7 @@ apt_install "${PACKAGES[@]}"
 # ---- 4. Dateien --------------------------------------------------------------
 say 'Programme, Units und Einstellungen'
 put "$SRC/bin/ansible-version" /usr/local/sbin/ansible-version 0755
+put "$SRC/bin/a5-bauplan" /usr/local/sbin/a5-bauplan 0755
 put "$SRC/files/ansible-self-update.service" /etc/systemd/system/ansible-self-update.service 0644
 put "$SRC/files/ansible-self-update.timer" /etc/systemd/system/ansible-self-update.timer 0644
 put "$SRC/files/journald-a5.conf" /etc/systemd/journald.conf.d/50-a5.conf 0644
@@ -192,7 +239,11 @@ if [[ $A5_SKIP_ANSIBLE == no ]]; then
         say 'Ansible ist bereits installiert (Aktualisierung: ansible-version --update-now)'
     else
         say 'Ansible bauen, pruefen und aktivieren (dauert einige Minuten)'
-        /usr/local/sbin/ansible-version --install
+        # Mit Bauplan: exakt die festgehaltenen Versionen. Spaetere Update-Laeufe sind davon frei.
+        lock_env=()
+        [[ -n $A5_BAUPLAN && -s $LOCK_DIR/versions.txt ]] && lock_env+=("A5_LOCK_PIP=$LOCK_DIR/versions.txt")
+        [[ -n $A5_BAUPLAN && -s $LOCK_DIR/collections.yml ]] && lock_env+=("A5_LOCK_COLLECTIONS=$LOCK_DIR/collections.yml")
+        env "${lock_env[@]}" /usr/local/sbin/ansible-version --install
     fi
     if [[ $A5_KERBEROS == yes ]]; then
         /opt/ansible-env/aktiv/bin/python -m pip install --quiet 'pywinrm[kerberos]'
@@ -257,7 +308,15 @@ if [[ $A5_PROGET_SYNC == yes ]]; then
     fi
 fi
 
-# ---- 11. Abschluss -----------------------------------------------------------
+# ---- 11. Einstellungen und Bauplan festhalten --------------------------------
+install -d -m 0755 /etc/a5ns1b73
+tmp=$(mktemp)
+{ echo '# Vom Installer geschrieben: mit diesen Einstellungen wurde der Host gebaut.'
+  for v in "${SETTINGS[@]}"; do printf '%s=%q\n' "$v" "${!v}"; done; } > "$tmp"
+put "$tmp" "$CONF" 0644; rm -f -- "$tmp"
+/usr/local/sbin/a5-bauplan || warn 'Bauplan konnte nicht geschrieben werden.'
+
+# ---- 12. Abschluss -----------------------------------------------------------
 trap - ERR
 echo
 say 'Fertig.'

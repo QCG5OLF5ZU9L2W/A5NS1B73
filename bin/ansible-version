@@ -34,6 +34,10 @@ KEEP_ENVS=3                        # so viele Umgebungen behalten (plus aktiv/vo
 NOTIFY_COMMAND=                    # optional: wird mit <Ergebnis> <Meldung> aufgerufen
 # shellcheck disable=SC1091
 [[ -r /etc/default/ansible-self ]] && . /etc/default/ansible-self
+COLLECTIONS_LOCK=${COLLECTIONS_LOCK:-}
+# Einmalige Vorgabe exakter Versionen (Wiederaufbau aus einem Bauplan):
+[[ -n ${A5_LOCK_PIP:-} ]] && PIP_CONSTRAINTS=$A5_LOCK_PIP
+[[ -n ${A5_LOCK_COLLECTIONS:-} ]] && COLLECTIONS_LOCK=$A5_LOCK_COLLECTIONS
 
 LAST_RUN=$STATE_DIR/last-run
 MODE=${1:---status}
@@ -97,6 +101,7 @@ step() {   # step <Zeitlimit> <Beschreibung> <Befehl...>
 
 build() {   # legt $CANDIDATE an
     local id req_txt=$A5_REPO/requirements.txt req_yml=$A5_REPO/requirements.yml
+    [[ -n $COLLECTIONS_LOCK ]] && req_yml=$COLLECTIONS_LOCK
     [[ -r $req_txt && -r $req_yml ]] || { MESSAGE="requirements.txt/.yml fehlen in $A5_REPO."; return 1; }
     id=$(date +%Y%m%d-%H%M%S)
     CANDIDATE=$ENV_ROOT/$id
@@ -202,6 +207,7 @@ update() {   # update <activate:yes|no>
     if [[ $1 == yes ]]; then
         activate "$CANDIDATE" || exit 1
         MESSAGE="Ansible aktualisiert und geprueft: $(versions_of "$CANDIDATE")."
+        [[ -x /usr/local/sbin/a5-bauplan ]] && { /usr/local/sbin/a5-bauplan || true; }
         prune
     else
         REPORT=no

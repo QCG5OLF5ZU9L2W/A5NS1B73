@@ -27,14 +27,38 @@ curl -fsSL https://raw.githubusercontent.com/QCG5OLF5ZU9L2W/A5NS1B73/main/instal
 Der Installer ist wiederholbar. Er sichert jede Datei, die er ändert, nach
 `/root/a5-backup-<Zeitstempel>/` und löscht nichts.
 
-### Reproduzierbarkeit
+### Vollständig und reproduzierbar
 
-| Was | Wie |
-|---|---|
-| Genau ein Stand dieses Repositorys | `A5_REF=<Tag oder Commit>` vor dem Aufruf setzen |
-| Genau dieselben Python-Pakete | `versions.txt` aus `/opt/ansible-env/<Stand>/` sichern und als `PIP_CONSTRAINTS` in `/etc/default/ansible-self` eintragen |
+Der Host wird aus drei Dingen gebaut. Nur das dritte liegt nicht in Git:
 
-Jede gebaute Umgebung enthält `versions.txt`, `collections.txt` und `repo-commit.txt`.
+| Was | Wo | Wiederaufbau |
+|---|---|---|
+| Programme und Units | dieses Repository (Commit) | `A5_REF` |
+| Einstellungen und exakte Versionen | **Bauplan** (`a5-bauplan`) | `A5_BAUPLAN=<Datei>` |
+| Geheimnisse und Daten | SSH-Schlüssel, API-Keys, Vault, ProGet-Daten | von Hand bzw. aus der Sicherung |
+
+**Einstellungen:** Der Installer schreibt die verwendeten Werte nach
+`/etc/a5ns1b73/install.conf`. Ein späterer Lauf ohne Angaben baut deshalb denselben Host.
+Wer mag, legt die Datei vorher an und startet nur den Einzeiler.
+
+**Bauplan:** Nach jeder Installation und nach jeder erfolgreichen Ansible-Aktualisierung
+schreibt `a5-bauplan` nach `/var/lib/a5ns1b73/bauplan/`: Einstellungen, Commit dieses
+Repositorys, exakte Versionen von Ansible, Python-Paketen und Collections, Prüfsumme des
+ProGet-Abbilds, Einstellungsdateien ohne Geheimnisse und die Debian-Paketliste.
+Der Bauplan gehört in die Sicherung bzw. ins private Standort-Repository.
+
+**Wiederaufbau** auf einer frischen Debian-VM:
+
+```bash
+apt-get update && apt-get install -y git
+git clone https://github.com/QCG5OLF5ZU9L2W/A5NS1B73 /opt/a5ns1b73
+A5_BAUPLAN=/root/bauplan-<Zeitstempel>.tgz /opt/a5ns1b73/install.sh
+```
+
+Das ergibt denselben Stand des Repositorys, dieselben Einstellungen, dieselben Versionen
+und dasselbe ProGet-Abbild. Danach laufen die Aktualisierungen wieder normal weiter.
+Debian-Pakete kommen in der dann aktuellen Fassung der Debian-Quellen; die Paketliste im
+Bauplan dient dem Vergleich.
 
 ### Einstellungen des Installers
 
