@@ -1,0 +1,10 @@
+---
+# Netze, aus denen SSH erlaubt ist (Pflicht, aus dem Inventar).
+hardening_admin_netze: "{{ a5_admin_netze | default([]) }}"
+# Eingehende Freigaben ausser SSH: Liste von {port, proto, netze, zweck}.
+# ProGet ist fester Teil des Ansible-Hosts; leere Netze = keine Freigabe (nur lokal).
+hardening_eingehend:
+  - { port: 443, proto: tcp, netze: "{{ proget_feed_netze | default([]) }}", zweck: ProGet-Feed }
+hardening_eingehend_zusatz: []
+# Begrenzung der protokollierten verworfenen Pakete.
+hardening_log_rate: 6/minute

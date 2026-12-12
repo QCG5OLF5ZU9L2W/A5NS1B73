@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Taeglich pruefen, ob die Ansible-Aktualisierung faellig ist
+
+[Timer]
+# Der Lauf selbst entscheidet: erster Wochentag {{ ansible_self_wochentag }} im Monat, nach Fehlschlag taeglich.
+OnCalendar={{ ansible_self_zeitplan }}
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

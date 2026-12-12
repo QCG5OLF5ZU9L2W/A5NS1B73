@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=ProGet-Paketabruf
+
+[Timer]
+OnCalendar={{ proget_package_sync_zeitplan }}
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+---
+# ProGet: offizielles Container-Abbild (fuer Linux laut Hersteller nur so), Docker und
+# nginx aus den Debian-Quellen. Der Container lauscht nur auf 127.0.0.1.
+proget_abbild: proget.inedo.com/productimages/inedo/proget:latest
+proget_daten: /var/lib/proget
+proget_port: 8624
+# Aus dem Inventar (Maske): DNS-Name, Feedname, Netze fuer den Feed, Zertifikatsquelle.
+proget_hostname: ""
+proget_feed_name: chocolatey
+proget_feed_netze: []
+# selbst = selbstsigniertes Zertifikat erzeugen; datei = fullchain.pem/key.pem liegen bereit
+proget_tls_quelle: selbst
+proget_tls_dir: /etc/a5/tls/proget
+proget_tls_gueltig_tage: 397

@@ -1,0 +1,30 @@
+# {{ ansible_managed }}
+server {
+    listen 80;
+    server_name {{ proget_hostname }};
+    return 301 https://{{ proget_hostname }}$request_uri;
+}
+server {
+    listen 443 ssl;
+    server_name {{ proget_hostname }};
+    ssl_certificate {{ proget_tls_dir }}/fullchain.pem;
+    ssl_certificate_key {{ proget_tls_dir }}/key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 0;
+    access_log /var/log/nginx/proget-access.log;
+    error_log /var/log/nginx/proget-error.log;
+    location / {
+        proxy_pass http://127.0.0.1:{{ proget_port }};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_read_timeout 900s;
+        proxy_send_timeout 900s;
+        proxy_request_buffering off;
+    }
+}

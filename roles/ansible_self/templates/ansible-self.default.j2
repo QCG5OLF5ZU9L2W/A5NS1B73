@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+# Einstellungen fuer ansible-version. Abweichungen gehoeren ins Inventar (ansible_self_*).
+A5_REPO={{ ansible_self_repo }}
+SITE_DIR={{ ansible_self_repo }}
+INVENTORY={{ ansible_self_inventar }}
+CHECK_PLAYBOOK={{ ansible_self_probelauf }}
+NOTIFY_COMMAND={{ ansible_self_melden }}
+UPDATE_WEEKDAY={{ ansible_self_wochentag }}
+MAX_AGE_DAYS={{ ansible_self_max_alter_tage }}
+LOCK_WAIT={{ ansible_self_sperre_warten }}
+BUILD_TIMEOUT={{ ansible_self_bau_zeitlimit }}
+VERIFY_TIMEOUT={{ ansible_self_pruef_zeitlimit }}
+KEEP_ENVS={{ ansible_self_behalten }}
+MAINT_LOCK=/run/lock/a5-maintenance.lock

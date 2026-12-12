@@ -3,7 +3,7 @@ import importlib.machinery, importlib.util, tempfile, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-path = str(Path(__file__).resolve().parent.parent / 'bin' / 'proget-package-sync')
+path = str(Path(__file__).resolve().parent.parent / 'roles' / 'proget_package_sync' / 'files' / 'proget-package-sync')
 loader = importlib.machinery.SourceFileLoader('pps', path)
 pps = importlib.util.module_from_spec(importlib.util.spec_from_loader('pps', loader))
 loader.exec_module(pps)
@@ -45,6 +45,11 @@ class Einstellungen(unittest.TestCase):
         for url in ('http://repo.example.org/nuget/x', 'https://u:p@repo.example.org/nuget/x'):
             with self.assertRaises(ValueError):
                 pps.Sync({'feed_url': url, 'api_key_file': '/nonexistent'})
+    def test_http_nur_lokal(self):
+        pps.Sync({'feed_url': 'http://127.0.0.1:8624/nuget/x', 'api_key_file': '/nonexistent'})
+        pps.Sync({'feed_url': 'http://[::1]:8624/nuget/x', 'api_key_file': '/nonexistent'})
+        with self.assertRaises(ValueError):
+            pps.Sync({'feed_url': 'http://127.0.0.1.example.org/nuget/x', 'api_key_file': '/nonexistent'})
     def test_unbekannte_herstellerquelle(self):
         s = pps.Sync({'feed_url': 'https://repo.example.org/nuget/x', 'api_key_file': '/nonexistent'})
         with self.assertRaises(ValueError):

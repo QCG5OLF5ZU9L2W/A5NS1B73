@@ -1,0 +1,25 @@
+---
+# Selbstaktualisierung von Ansible (bauen, pruefen, erst dann aktivieren).
+ansible_self_repo: /opt/a5ns1b73
+ansible_self_inventar: /etc/a5/inventory
+# Nur lesender Probelauf als Beweis, dass die neue Version mit unseren Playbooks laeuft.
+ansible_self_probelauf: playbooks/ansible_host.yml
+ansible_self_wochentag: 2          # 1=Mo ... 7=So; erster solcher Tag im Monat
+ansible_self_max_alter_tage: 35
+ansible_self_sperre_warten: 3600   # Sekunden auf die Wartungssperre
+ansible_self_bau_zeitlimit: 1800
+ansible_self_pruef_zeitlimit: 1800
+ansible_self_behalten: 3
+ansible_self_zeitplan: "*-*-* 04:10"
+ansible_self_melden: /usr/local/sbin/a5-melden
+ansible_self_programme:
+  - ansible
+  - ansible-config
+  - ansible-console
+  - ansible-doc
+  - ansible-galaxy
+  - ansible-inventory
+  - ansible-lint
+  - ansible-playbook
+  - ansible-pull
+  - ansible-vault

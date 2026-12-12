@@ -1,0 +1,7 @@
+profile: production
+exclude_paths:
+  - archiv/
+  - .collections/
+  - examples/
+  - .github/
+offline: true

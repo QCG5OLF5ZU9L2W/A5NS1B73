@@ -1,0 +1,21 @@
+---
+# Der Ansible-Host richtet sich selbst ein. bootstrap.sh ruft genau dieses Playbook auf,
+# beim Erstlauf wie bei jeder Aktualisierung.
+- name: Ansible-Host einrichten und aktuell halten
+  hosts: ansible_host
+  gather_facts: true
+  pre_tasks:
+    - name: Nur Debian 13 oder neuer
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] == 'Debian'
+          - ansible_facts['distribution_major_version'] | int >= 13
+        fail_msg: Der Ansible-Host laeuft nur auf Debian 13 oder neuer.
+        quiet: true
+  roles:
+    - common
+    - hardening
+    - ntfy
+    - ansible_self
+    - proget
+    - proget_package_sync

@@ -1,10 +1,13 @@
 # Nichts Standortbezogenes gehoert in dieses Repository.
+# Ausnahme: examples/ mit example.org und Dokumentationsnetzen (RFC 5737).
 *.vault
-vault/
-inventory/
-host_vars/
-group_vars/
+/vault/
+/inventory/
+/host_vars/
+/group_vars/
 *.key
 *.pem
+*.cred
 .env
 __pycache__/
+.collections/

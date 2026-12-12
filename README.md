@@ -1,93 +1,105 @@
-# A5NS1B73 – Ansible-Steuerhost für abgesicherte Wartung
-
-Installer und Werkzeuge für einen gehärteten Ansible-Host auf **Debian** (12 oder neuer).
+# A5NS1B73 – gehärteter Ansible-Host für abgesicherte Wartung
 
 Leitsatz: **Eine Wartung darf fehlschlagen, aber nie dazu führen, dass ein Dienst nicht verfügbar ist.**
-Das gilt auch für Ansible selbst: Eine neue Version wird erst gebaut und geprüft und dann
-atomar aktiviert. Scheitert etwas, bleibt die bisherige Version aktiv.
 
-Lizenz: AGPL-3.0-or-later.
+Lizenz: AGPL-3.0-or-later (siehe `LICENSE`).
 
-## Installation
+> Stand: Grundaufbau. Noch nicht auf echtem Debian gelaufen.
 
-Direkt als `root`, ohne `sudo`:
+## Installieren und aktualisieren: derselbe Aufruf
+
+Debian 13 oder neuer, direkt als `root`, ohne `sudo`:
 
 ```bash
-apt-get update && apt-get install -y git
-git clone https://github.com/QCG5OLF5ZU9L2W/A5NS1B73 /opt/a5ns1b73
-/opt/a5ns1b73/install.sh
+curl -fsSL https://raw.githubusercontent.com/QCG5OLF5ZU9L2W/A5NS1B73/main/bootstrap.sh | bash
 ```
 
 oder
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/QCG5OLF5ZU9L2W/A5NS1B73/main/install.sh | bash
-```
-
-Der Installer ist wiederholbar. Er sichert jede Datei, die er ändert, nach
-`/root/a5-backup-<Zeitstempel>/` und löscht nichts.
-
-### Vollständig und reproduzierbar
-
-Der Host wird aus drei Dingen gebaut. Nur das dritte liegt nicht in Git:
-
-| Was | Wo | Wiederaufbau |
-|---|---|---|
-| Programme und Units | dieses Repository (Commit) | `A5_REF` |
-| Einstellungen und exakte Versionen | **Bauplan** (`a5-bauplan`) | `A5_BAUPLAN=<Datei>` |
-| Geheimnisse und Daten | SSH-Schlüssel, API-Keys, Vault, ProGet-Daten | von Hand bzw. aus der Sicherung |
-
-**Einstellungen:** Der Installer schreibt die verwendeten Werte nach
-`/etc/a5ns1b73/install.conf`. Ein späterer Lauf ohne Angaben baut deshalb denselben Host.
-Wer mag, legt die Datei vorher an und startet nur den Einzeiler.
-
-**Bauplan:** Nach jeder Installation und nach jeder erfolgreichen Ansible-Aktualisierung
-schreibt `a5-bauplan` nach `/var/lib/a5ns1b73/bauplan/`: Einstellungen, Commit dieses
-Repositorys, exakte Versionen von Ansible, Python-Paketen und Collections, Prüfsumme des
-ProGet-Abbilds, Einstellungsdateien ohne Geheimnisse und die Debian-Paketliste.
-Der Bauplan gehört in die Sicherung bzw. ins private Standort-Repository.
-
-**Wiederaufbau** auf einer frischen Debian-VM:
-
-```bash
-apt-get update && apt-get install -y git
+apt-get install -y git
 git clone https://github.com/QCG5OLF5ZU9L2W/A5NS1B73 /opt/a5ns1b73
-A5_BAUPLAN=/root/bauplan-<Zeitstempel>.tgz /opt/a5ns1b73/install.sh
+/opt/a5ns1b73/bootstrap.sh
 ```
 
-Das ergibt denselben Stand des Repositorys, dieselben Einstellungen, dieselben Versionen
-und dasselbe ProGet-Abbild. Danach laufen die Aktualisierungen wieder normal weiter.
-Debian-Pakete kommen in der dann aktuellen Fassung der Debian-Quellen; die Paketliste im
-Bauplan dient dem Vergleich.
+`bootstrap.sh` macht immer dasselbe:
 
-### Einstellungen des Installers
+1. prüft das System (Debian, root, systemd, keine Wartung aktiv),
+2. installiert `git`, `python3-venv` u. a. aus den Debian-Quellen,
+3. holt bzw. aktualisiert den Stand nach `/opt/a5ns1b73` und läuft von dort weiter,
+4. baut Ansible in einer eigenen Python-Umgebung, falls noch keine aktiv ist,
+5. **nur beim Erstlauf** (kein Inventar vorhanden): zeigt eine kleine Eingabemaske für die
+   Standortdaten und legt daraus das lokale Inventar und den Vault an,
+6. startet `playbooks/ansible_host.yml` gegen diesen Host.
 
-| Variable | Standard | Wirkung |
-|---|---|---|
-| `A5_REF` | `main` | Stand des Repositorys |
-| `A5_SSH_HARDEN` | `yes` | SSH nur mit Schlüssel. Greift nur, wenn `/root/.ssh/authorized_keys` nicht leer ist |
-| `A5_FIREWALL` | `yes` | nftables: eingehend nur SSH |
-| `A5_SSH_FROM` | leer | SSH nur aus diesen IPv4-Netzen, z. B. `192.0.2.0/24` |
-| `A5_KERBEROS` | `no` | Kerberos für WinRM |
-| `A5_SKIP_ANSIBLE` | `no` | nur das System vorbereiten |
-| `A5_PROGET_SYNC` | `no` | ProGet-Paketabruf installieren |
-| `A5_PROGET` | `no` | ProGet als Container mit nginx davor |
-| `A5_PROGET_HOST` | leer | DNS-Name für ProGet |
-| `A5_HTTPS_FROM` | leer | HTTPS zu ProGet nur aus diesen IPv4-Netzen |
+Jeder weitere Lauf ist derselbe Aufruf. Zusätzliche Argumente gehen an `ansible-playbook`,
+z. B. ein Probelauf: `/opt/a5ns1b73/bootstrap.sh --check --diff`.
 
-## Was installiert wird
+### Die Maske beim Erstlauf
 
-- **Aus den Debian-Quellen:** `git`, `python3`, `python3-venv`, `openssh-client`,
-  `unattended-upgrades`, `nftables`, `auditd`.
-- **Ansible** nach der Empfehlung des Projekts mit `pip` in einer eigenen Python-Umgebung
-  (`/opt/ansible-env/<Zeitstempel>`), nicht aus dem Debian-Paket. `aktiv` und `vorher`
-  sind Symlinks; `/usr/local/bin/ansible*` zeigt auf `aktiv`.
-- **Collections** aus Ansible Galaxy in dieselbe Umgebung (siehe `requirements.yml`).
-- **Härtung:** automatische Debian-Sicherheitsupdates, SSH nur mit Schlüssel,
-  eingehende Firewall, auditd-Regeln, begrenztes Journal.
+```
+ A5BOOT01                Ansible-Host einrichten                     12.12.26
+                                                                     06:30:00
+ Standortdaten eingeben, Eingabetaste druecken.
 
-Ausgehende Firewall-Regeln, Inventar, Vault und Playbooks sind standortabhängig und
-gehören in ein **privates** Repository.
+   Hostname . . . . . . . . . .   ansible______________________ Kurzname
+   Domain . . . . . . . . . . .   example.org__________________ z.B. example.org
+   Admin-Netze (SSH) . . . . .    192.0.2.0/24_________________ CIDR, Komma
+   ntfy-Ziel . . . . . . . . .    https://ntfy.example.org/wart https://..., leer
+   ntfy-Token . . . . . . . . .   ********_____________________ verdeckt, leer
+   ProGet-Name . . . . . . . .    repo.example.org_____________ DNS-Name
+   ProGet-Feed . . . . . . . .    chocolatey___________________ Feed in ProGet
+   Netze fuer den Feed . . . .    198.51.100.0/24______________ CIDR, leer=lokal
+   Zertifikatsquelle . . . . .    selbst_______________________ selbst, datei
+
+ Geheimnisse landen verschluesselt im Vault, nicht im Inventar.
+
+ J=Speichern   N=Aendern   A=Abbrechen
+```
+
+Die Maske verhindert, sich selbst auszusperren: Kommt die laufende SSH-Verbindung nicht aus
+einem der Admin-Netze, wird nicht gespeichert. Ohne Terminal liest der Erstlauf die Antworten
+aus einer Datei (`A5_ANTWORTEN=<datei>`, Zeilen `schluessel=wert`).
+
+## Was auf dem Host liegt
+
+| Pfad | Inhalt |
+|---|---|
+| `/opt/a5ns1b73` | dieses Repository (Stand, aus Git) |
+| `/etc/a5/inventory` | Inventar des Standorts, lokales Git-Repository; Zustand, nie Ablauf |
+| `/etc/a5/inventory/host_vars/<host>/vault.yml` | Geheimnisse, Vault-Kennung `host` |
+| `/etc/credstore.encrypted/a5-vault-host.cred` | Schlüssel für die Kennung `host`, per `systemd-creds` an den Host bzw. das (v)TPM gebunden |
+| `/opt/ansible-env/{aktiv,vorher}` | Ansible-Umgebungen (`ansible-version`) |
+| `/var/log/a5` | Protokolle der Bootstrap-Läufe |
+
+## Rollen des Ansible-Hosts
+
+| Rolle | Aufgabe |
+|---|---|
+| `common` | Pakete aus Debian, Hostname, automatische Sicherheitsupdates, Journal, Zeit |
+| `hardening` | SSH nur mit Schlüssel, nftables eingehend nur aus Admin-Netzen, auditd |
+| `ntfy` | `a5-melden <Ergebnis> <Meldung>` für Meldungen per ntfy |
+| `ansible_self` | Ansible monatlich bauen, prüfen, atomar aktivieren (`ansible-version`), Vault-Client |
+| `proget` | ProGet als offizielles Container-Abbild (nur 127.0.0.1), nginx mit TLS davor |
+| `proget_package_sync` | füllt ProGet aus dem Katalog (`app_katalog`), mit Hashprüfung, Timer, `last-run` |
+
+ProGet und der Paketabruf sind fester Teil des Ansible-Hosts, kein Schalter. ProGet startet
+leer; der Paketabruf füllt es aus dem Katalog. Den Feed (`proget_feed_name`, Verbindung zur
+Chocolatey-Community-Quelle) einmalig in der ProGet-Oberfläche anlegen.
+
+Jede Rolle hat wenige, dokumentierte Variablen mit Standardwert in `defaults/main.yml`.
+Abweichungen pro Gruppe oder Host stehen im Inventar. Beispiel: `examples/inventory/`.
+
+## Vaults und Freigabe
+
+- **`host`**: wird für unbeaufsichtigte Läufe automatisch geöffnet (`a5-vault-client`).
+- **jede andere Kennung**: nur mit ausdrücklicher Freigabe pro Lauf, z. B.
+  `ansible-playbook --vault-id bereitstellung@/usr/local/sbin/a5-vault-client …`.
+  Der Client fragt am Terminal oder ruft ein Freigabe-Programm
+  `/etc/a5/vault-freigabe/<kennung>` auf (z. B. Bestätigung an einem FIDO2-Schlüssel).
+  Ohne Terminal und ohne Freigabe-Programm gibt es kein Passwort.
+
+Mehr dazu und zu Modulen: `docs/konzept.md`.
 
 ## ansible-version
 
@@ -98,44 +110,21 @@ ansible-version --check        bauen und prüfen, nicht aktivieren
 ansible-version --rollback     auf die vorherige Umgebung zurückschalten
 ```
 
-Ein Timer prüft täglich, ob ein Lauf fällig ist: am ersten Dienstag im Monat, nach einem
-Fehlschlag täglich, spätestens nach 35 Tagen. Aktiviert wird nur, wenn die gemeinsame
-Wartungssperre (`/run/lock/a5-maintenance.lock`) frei ist.
+Prüfungen vor dem Aktivieren: Start, Collections, lokaler Testlauf, WinRM-Bibliothek,
+Syntax aller Playbooks, `ansible-lint` und ein nur lesender Probelauf von `ansible_host.yml`.
+Aktiviert wird nur, wenn die Wartungssperre (`/run/lock/a5-maintenance.lock`) frei ist.
 
-Prüfungen vor dem Aktivieren: Start von Ansible, Collections, lokaler Testlauf,
-WinRM-Bibliothek. Mit `SITE_DIR` in `/etc/default/ansible-self` zusätzlich Syntaxprüfung
-aller Playbooks, `ansible-lint` und optional ein nur lesender Probelauf (`CHECK_PLAYBOOK`).
+## Entwickeln
 
-Ergebnis in `/var/lib/ansible-self/last-run` (`key=value`):
-`time`, `epoch`, `result`, `message`, `last_ok_epoch`, `attempt_day`, `attempts`, `versions`.
+```bash
+python3 -I tests/test_proget_package_sync.py
+python3 -I tests/test_bootstrap.py          # braucht PyYAML
+shellcheck bootstrap.sh roles/*/files/a5-* roles/ansible_self/files/ansible-version
+yamllint . && ansible-lint
+ANSIBLE_VAULT_IDENTITY_LIST=host@tests/vault-ci-passwort.txt \
+  ansible-playbook -i examples/inventory playbooks/site.yml --syntax-check
+```
 
-## ProGet
+Die CI (`.github/workflows/pruefung.yml`) führt das bei jedem Push aus, dazu `gitleaks`.
 
-ProGet gibt es für Linux laut Hersteller nur als Container-Abbild. Mit `A5_PROGET=yes`
-installiert der Installer `docker.io` und `nginx` aus den Debian-Quellen und startet das
-offizielle Abbild als systemd-Dienst `proget.service`. Der Container lauscht nur auf
-`127.0.0.1:8624`; nach außen spricht nginx mit TLS.
-
-- Daten: `/var/lib/proget/{packages,database,backups}` – diese Verzeichnisse sichern.
-- Einstellungen: `/etc/default/proget` (Abbild, Datenpfad, Port).
-- Zertifikat: `/etc/nginx/proget-tls/current/fullchain.pem` und `key.pem`. Solange es fehlt,
-  richtet der Installer nginx nicht ein; danach den Installer erneut starten.
-- Ein Paketserver auf dem Steuerhost vergrößert dessen Angriffsfläche. `A5_HTTPS_FROM`
-  auf die Netze beschränken, die Pakete abrufen.
-
-## proget-package-sync
-
-Ruft stabile Chocolatey-Pakete samt Abhängigkeiten über einen ProGet-Feed ab, damit ProGet
-sie vorhält. Prüft Pakethash und Paketidentität, führt nie Paketskripte aus und vergleicht
-auf Wunsch mit der Herstellerversion. Braucht nur HTTPS zum Feed; ProGet selbst läuft woanders.
-
-- Einstellungen: `/etc/proget-package-sync.json` (Vorlage: `files/proget-package-sync.json.example`)
-- API-Schlüssel (optional): `/etc/proget-package-sync.api-key`, nur für root lesbar
-- Bericht: `/var/lib/proget-package-sync/status.json`, Ergebnis: `last-run` daneben
-- `PARTIAL`: alles abgerufen, aber ein Paket liegt hinter der Herstellerversion
-- Tests: `python3 -I tests/test_proget_package_sync.py`
-
-## Regeln für Beiträge
-
-Siehe `AGENTS.md`. Kurz: nichts Standortbezogenes (Hostnamen, Adressen, Domains, Zugangsdaten,
-auch kein verschlüsselter Vault) in dieses Repository.
+Der frühere Installer mit Schaltern und Bauplan liegt in `archiv/`.

@@ -1,0 +1,20 @@
+---
+- name: Systemd neu laden
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: ProGet neu starten
+  ansible.builtin.systemd_service:
+    name: proget.service
+    state: restarted
+
+# nginx laeuft bei einer fehlerhaften Einstellung mit der alten weiter: erst pruefen.
+- name: Nginx pruefen und neu laden
+  ansible.builtin.command: /usr/sbin/nginx -t
+  changed_when: true
+  notify: Nginx neu laden
+
+- name: Nginx neu laden
+  ansible.builtin.systemd_service:
+    name: nginx.service
+    state: reloaded

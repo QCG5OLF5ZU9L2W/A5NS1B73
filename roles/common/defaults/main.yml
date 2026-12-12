@@ -1,0 +1,19 @@
+---
+# Pakete aus den Debian-Quellen. Zusaetzliche pro Gruppe/Host: common_pakete_zusatz.
+common_pakete:
+  - git
+  - ca-certificates
+  - curl
+  - openssl
+  - python3
+  - python3-venv
+  - python3-apt
+  - unattended-upgrades
+  - apt-listchanges
+  - chrony
+  - rsync
+common_pakete_zusatz: []
+# Obergrenze des Journals.
+common_journal_max: 2G
+# Zeitlimit fuer apt (Sekunden).
+common_apt_zeitlimit: 1800

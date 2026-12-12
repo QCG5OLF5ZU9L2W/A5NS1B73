@@ -1,0 +1,59 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# a5-vault-client - liefert Ansible das Passwort einer Vault-Kennung (vault-id).
+#
+# Ansible ruft das Skript als "<skript> --vault-id <kennung>" auf, z. B. ueber
+#   ansible-playbook --vault-id host@/usr/local/sbin/a5-vault-client ...
+#
+# Kennung "host": fuer unbeaufsichtigte Laeufe. Das Passwort liegt nicht im
+#   Klartext auf der Platte, sondern als systemd-Credential, gebunden an den
+#   Host (und an das (v)TPM, wenn vorhanden):
+#   /etc/credstore.encrypted/a5-vault-host.cred
+#
+# Jede andere Kennung braucht eine ausdrueckliche Freigabe pro Lauf:
+#   - liegt ein ausfuehrbares Freigabe-Programm unter
+#     /etc/a5/vault-freigabe/<kennung>, liefert dieses das Passwort
+#     (z. B. nach Bestaetigung an einem FIDO2-Schluessel), sonst
+#   - wird am Terminal danach gefragt.
+#   Ohne Terminal und ohne Freigabe-Programm gibt es kein Passwort: solche
+#   Vaults sind unbeaufsichtigt nie lesbar.
+set -Euo pipefail
+umask 077
+
+CRED_DIR=${A5_CRED_DIR:-/etc/credstore.encrypted}
+FREIGABE_DIR=${A5_FREIGABE_DIR:-/etc/a5/vault-freigabe}
+FREIGABE_TIMEOUT=${A5_FREIGABE_TIMEOUT:-120}
+
+fail() { echo "a5-vault-client: $*" >&2; exit 1; }
+
+id=
+while (( $# )); do
+    case $1 in
+        --vault-id) id=${2:-}; shift 2 || shift ;;
+        --vault-id=*) id=${1#*=}; shift ;;
+        *) fail "Unbekannte Option: $1" ;;
+    esac
+done
+[[ $id =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] || fail 'Fehlende oder ungueltige Vault-Kennung.'
+
+if [[ $id == host ]]; then
+    cred=$CRED_DIR/a5-vault-host.cred
+    [[ -r $cred ]] || fail "$cred fehlt. Bootstrap erneut ausfuehren."
+    exec systemd-creds decrypt --name=a5-vault-host "$cred" -
+fi
+
+if [[ -x $FREIGABE_DIR/$id ]]; then
+    echo "Vault '$id': Freigabe ueber $FREIGABE_DIR/$id ..." >&2
+    exec timeout "$FREIGABE_TIMEOUT" "$FREIGABE_DIR/$id"
+fi
+
+# Nur fragen, wenn ein Mensch am Terminal sitzt.
+if ! { exec 3<>/dev/tty; } 2>/dev/null; then
+    fail "Vault '$id' braucht eine ausdrueckliche Freigabe; ohne Terminal nicht moeglich."
+fi
+printf "Freigabe fuer Vault '%s' - Passwort: " "$id" >&3
+IFS= read -r -s -t "$FREIGABE_TIMEOUT" pass <&3 || { echo >&3; fail 'Keine Eingabe.'; }
+echo >&3
+exec 3>&-
+[[ -n $pass ]] || fail 'Leeres Passwort.'
+printf '%s\n' "$pass"

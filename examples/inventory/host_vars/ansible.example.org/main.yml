@@ -1,0 +1,11 @@
+# Standortdaten des Ansible-Hosts (aus der Maske des Erstlaufs).
+ansible_connection: local
+ansible_python_interpreter: /usr/bin/python3
+a5_hostname: 'ansible'
+a5_domain: 'example.org'
+a5_admin_netze: ['192.0.2.0/24', '2001:db8::/48']
+a5_ntfy_url: 'https://ntfy.example.org/wartung'
+proget_hostname: 'repo.example.org'
+proget_feed_name: 'chocolatey'
+proget_feed_netze: ['198.51.100.0/24']
+proget_tls_quelle: 'selbst'

@@ -1,0 +1,46 @@
+name: Pruefung
+"on":
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  pruefung:
+    runs-on: ubuntu-latest
+    env:
+      ANSIBLE_CONFIG: ${{ github.workspace }}/ansible.cfg
+      ANSIBLE_COLLECTIONS_PATH: ${{ github.workspace }}/.collections
+      ANSIBLE_VAULT_IDENTITY_LIST: host@tests/vault-ci-passwort.txt
+      ANSIBLE_DEPRECATION_WARNINGS: "False"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Werkzeuge
+        run: python -m pip install --quiet ansible-core ansible-lint yamllint shellcheck-py pyyaml
+      - name: Collections (Mindestversionen)
+        run: ansible-galaxy collection install -r requirements.yml -p .collections
+      - name: Shellcheck
+        run: >-
+          shellcheck bootstrap.sh roles/ntfy/files/a5-melden
+          roles/ansible_self/files/a5-vault-client roles/ansible_self/files/ansible-version
+      - name: Yamllint
+        run: yamllint .
+      - name: Syntax-Check
+        run: ansible-playbook -i examples/inventory playbooks/site.yml --syntax-check
+      - name: Ansible-Lint
+        run: ansible-lint
+      - name: Unit-Tests
+        run: |
+          python -I tests/test_proget_package_sync.py
+          python -I tests/test_bootstrap.py
+  geheimnisse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

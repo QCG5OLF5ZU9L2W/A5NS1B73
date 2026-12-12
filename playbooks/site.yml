@@ -1,0 +1,5 @@
+---
+# Gesamtlauf. Jedes Modul ist eine Rolle plus eine Inventar-Gruppe und bekommt hier
+# ein eigenes Play. Siehe docs/konzept.md, Abschnitt "Module".
+- name: Ansible-Host
+  ansible.builtin.import_playbook: ansible_host.yml
