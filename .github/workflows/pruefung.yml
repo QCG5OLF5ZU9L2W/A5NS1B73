@@ -13,7 +13,14 @@ jobs:
       ANSIBLE_VAULT_IDENTITY_LIST: host@tests/vault-ci-passwort.txt
       ANSIBLE_DEPRECATION_WARNINGS: "False"
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout kann (noch) keine Repositorys mit SHA-256-Objektformat holen.
+      - name: Checkout (SHA-256-Repository)
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -38,9 +45,19 @@ jobs:
   geheimnisse:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
+      # actions/checkout kann (noch) keine Repositorys mit SHA-256-Objektformat holen.
+      - name: Checkout (SHA-256-Repository)
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch -q origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+      - name: Gitleaks (gesamte Historie)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: 8.24.2
+        run: |
+          curl -fsSL -o /tmp/gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          tar -xzf /tmp/gitleaks.tgz -C /tmp gitleaks
+          /tmp/gitleaks git --redact --verbose .
